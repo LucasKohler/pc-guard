@@ -9,7 +9,7 @@ start_minimized = false
 
 [telegram]
 enabled = false
-bot_token_env = "PC_GUARD_TELEGRAM_BOT_TOKEN"
+bot_token_env = "PC_GUARD_TELEGRAM_TOKEN"
 chat_id_env = "PC_GUARD_TELEGRAM_CHAT_ID"
 secrets_file = "secrets.toml"
 max_retries = 3
@@ -36,7 +36,7 @@ notify_recovery = true
 [profiles.trabalho]
 description = "Trabalho"
 power_plan = "Equilibrado"
-displays = [{{ name = "Principal", width = 2560, height = 1440, refresh_hz = 120 }}]
+displays = [{{ name = "Principal", device = "\\\\.\\DISPLAY1", width = 2560, height = 1440, refresh_hz = 120 }}]
 launch_apps = [{{ name = "Outlook", executable = "outlook.exe", args = [] }}]
 close_apps = ["steam"]
 "#
@@ -80,7 +80,7 @@ fn telegram_config_uses_environment_and_secrets_contract_without_plaintext_token
     let cfg = AppConfig::default_starter();
     let telegram = &cfg.telegram;
 
-    assert!(!telegram.bot_token_env.is_empty());
+    assert_eq!(telegram.bot_token_env, "PC_GUARD_TELEGRAM_TOKEN");
     assert!(!telegram.chat_id_env.is_empty());
     assert!(!telegram.secrets_file.is_empty());
     assert!(telegram.max_retries > 0);
@@ -96,6 +96,10 @@ fn telegram_config_uses_environment_and_secrets_contract_without_plaintext_token
     ] {
         assert!(toml.contains(key), "chave ausente no TOML: {key}\n{toml}");
     }
+    assert!(
+        toml.contains("bot_token_env = \"PC_GUARD_TELEGRAM_TOKEN\""),
+        "ambiente padrão do token ausente/incorreto:\n{toml}"
+    );
     assert!(
         !toml.contains("bot_token ="),
         "não deve serializar bot_token em claro:\n{toml}"
@@ -118,7 +122,7 @@ fn profile_vectors_default_and_only_power_plan_and_close_apps_is_accepted() {
     let cfg = AppConfig::from_toml_str(&toml).expect("perfil mínimo deve ser aceito");
     let profile = cfg.profiles.get("minimo").expect("perfil minimo");
 
-    assert_eq!(profile.power_plan, "Equilibrado");
+    assert_eq!(profile.power_plan.as_deref(), Some("Equilibrado"));
     assert_eq!(profile.close_apps, vec!["steam", "discord"]);
     assert!(profile.description.is_empty());
     assert!(profile.displays.is_empty());
@@ -126,13 +130,68 @@ fn profile_vectors_default_and_only_power_plan_and_close_apps_is_accepted() {
 }
 
 #[test]
-fn starter_profiles_use_displays_and_launch_apps() {
+fn profile_without_power_plan_is_valid_and_none() {
+    let toml = format!(
+        "{}\n[profiles.sem_plano]\nclose_apps = [\"steam\"]\n",
+        toml_with_refresh("2")
+    );
+    let cfg = AppConfig::from_toml_str(&toml).expect("perfil sem power_plan deve ser aceito");
+    let profile = cfg.profiles.get("sem_plano").expect("perfil sem_plano");
+
+    assert_eq!(profile.power_plan, None);
+    assert_eq!(profile.close_apps, vec!["steam"]);
+    assert!(profile.description.is_empty());
+    assert!(profile.displays.is_empty());
+    assert!(profile.launch_apps.is_empty());
+}
+
+#[test]
+fn starter_profiles_use_displays_with_device_and_launch_apps() {
     let cfg = AppConfig::default_starter();
     let trabalho = cfg.profiles.get("trabalho").unwrap();
     assert!(!trabalho.displays.is_empty());
     assert!(!trabalho.launch_apps.is_empty());
     assert!(!trabalho.close_apps.is_empty());
     assert_eq!(trabalho.displays[0].refresh_hz, 120);
+    assert_eq!(trabalho.displays[0].device, "\\\\.\\DISPLAY1");
+
+    for profile in cfg.profiles.values() {
+        assert!(!profile.displays.is_empty());
+        for display in &profile.displays {
+            assert!(
+                !display.device.trim().is_empty(),
+                "device vazio no perfil '{}'",
+                profile.description
+            );
+        }
+    }
+}
+
+#[test]
+fn rejects_blank_power_plan_and_empty_display_device() {
+    let mut cfg = AppConfig::default_starter();
+    cfg.profiles.get_mut("trabalho").unwrap().power_plan = Some("   ".to_string());
+    assert!(
+        matches!(cfg.validate(), Err(ConfigError::InvalidValue(_))),
+        "power_plan só com espaços deve ser rejeitado"
+    );
+
+    let mut cfg = AppConfig::default_starter();
+    cfg.profiles.get_mut("trabalho").unwrap().displays[0].device = "  ".to_string();
+    assert!(
+        matches!(cfg.validate(), Err(ConfigError::InvalidValue(_))),
+        "display.device vazio deve ser rejeitado"
+    );
+
+    let toml = toml_with_refresh("2").replace(
+        "device = \"\\\\\\\\.\\\\DISPLAY1\"",
+        "device = \"\"",
+    );
+    let err = AppConfig::from_toml_str(&toml).expect_err("device vazio no TOML deve falhar");
+    assert!(
+        matches!(err, ConfigError::InvalidValue(_)),
+        "erro inesperado: {err:?}"
+    );
 }
 
 #[test]

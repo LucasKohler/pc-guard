@@ -47,7 +47,10 @@ impl ProfileBackend for Dummy {
     ) -> anyhow::Result<ProfileApplyReport> {
         Ok(ProfileApplyReport {
             dry_run,
-            actions: vec![format!("power_plan:{}", profile.power_plan)],
+            actions: vec![format!(
+                "power_plan:{}",
+                profile.power_plan.as_deref().unwrap_or("nenhum")
+            )],
         })
     }
 
@@ -75,7 +78,7 @@ fn ports_are_implementable_and_profile_apply_returns_action_report() {
 
     let profile = ProfileConfig {
         description: "Trabalho".into(),
-        power_plan: "Equilibrado".into(),
+        power_plan: Some("Equilibrado".into()),
         displays: vec![],
         launch_apps: vec![],
         close_apps: vec!["steam".into()],

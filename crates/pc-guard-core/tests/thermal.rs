@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use pc_guard_core::config::ThermalConfig;
 use pc_guard_core::thermal::{
-    ThermalEngine, ThermalEvent, ThermalSample, ThermalSeverity,
+    FanComponent, FanSample, ThermalEngine, ThermalEvent, ThermalSample, ThermalSeverity,
 };
 
 fn config() -> ThermalConfig {
@@ -21,8 +21,39 @@ fn config() -> ThermalConfig {
     }
 }
 
-fn sample(secs: u64, cpu: Option<f32>, gpu: Option<f32>, rpms: &[u32]) -> ThermalSample {
-    ThermalSample::new(Duration::from_secs(secs), cpu, gpu, rpms.to_vec())
+fn fan(id: &str, component: FanComponent, rpm: u32) -> FanSample {
+    FanSample {
+        id: id.to_string(),
+        component,
+        rpm,
+    }
+}
+
+fn running_fans() -> Vec<FanSample> {
+    vec![
+        fan("cpu-fan", FanComponent::Cpu, 1200),
+        fan("gpu-fan", FanComponent::Gpu, 1200),
+    ]
+}
+
+fn sample(
+    secs: u64,
+    cpu: Option<f32>,
+    gpu: Option<f32>,
+    fans: Vec<FanSample>,
+) -> ThermalSample {
+    ThermalSample::new(Duration::from_secs(secs), cpu, gpu, fans)
+}
+
+fn find_fan<'a>(
+    evaluation: &'a pc_guard_core::thermal::ThermalEvaluation,
+    id: &str,
+) -> &'a pc_guard_core::thermal::FanEvaluation {
+    evaluation
+        .fans
+        .iter()
+        .find(|fan| fan.id == id)
+        .unwrap_or_else(|| panic!("fan '{id}' não encontrada na avaliação"))
 }
 
 #[test]
@@ -30,17 +61,17 @@ fn cpu_and_gpu_are_evaluated_separately_with_independent_sustain() {
     let mut engine = ThermalEngine::new(config());
 
     // CPU quente, GPU fria: CPU entra em Warn após sustain; GPU segue Normal.
-    let r0 = engine.evaluate(&sample(0, Some(85.0), Some(50.0), &[1200, 1200]));
+    let r0 = engine.evaluate(&sample(0, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(r0.cpu.severity, ThermalSeverity::Normal);
     assert_eq!(r0.cpu.event, None);
     assert_eq!(r0.gpu.severity, ThermalSeverity::Normal);
     assert_eq!(r0.gpu.event, None);
 
-    let r2 = engine.evaluate(&sample(2, Some(85.0), Some(50.0), &[1200, 1200]));
+    let r2 = engine.evaluate(&sample(2, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(r2.cpu.severity, ThermalSeverity::Normal);
     assert_eq!(r2.cpu.event, None);
 
-    let r4 = engine.evaluate(&sample(4, Some(85.0), Some(50.0), &[1200, 1200]));
+    let r4 = engine.evaluate(&sample(4, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(r4.cpu.severity, ThermalSeverity::Warn);
     assert_eq!(r4.cpu.event, Some(ThermalEvent::Warn));
     assert_eq!(r4.gpu.severity, ThermalSeverity::Normal);
@@ -51,31 +82,54 @@ fn cpu_and_gpu_are_evaluated_separately_with_independent_sustain() {
 fn gpu_uses_its_own_warn_and_crit_thresholds() {
     let mut engine = ThermalEngine::new(config());
 
-    let r0 = engine.evaluate(&sample(0, Some(40.0), Some(72.0), &[1200, 1200]));
+    let r0 = engine.evaluate(&sample(0, Some(40.0), Some(72.0), running_fans()));
     assert_eq!(r0.gpu.severity, ThermalSeverity::Normal);
 
-    let r4 = engine.evaluate(&sample(4, Some(40.0), Some(72.0), &[1200, 1200]));
+    let r4 = engine.evaluate(&sample(4, Some(40.0), Some(72.0), running_fans()));
     assert_eq!(r4.gpu.severity, ThermalSeverity::Warn);
     assert_eq!(r4.gpu.event, Some(ThermalEvent::Warn));
     assert_eq!(r4.cpu.severity, ThermalSeverity::Normal);
     assert_eq!(r4.cpu.event, None);
 
-    let r5 = engine.evaluate(&sample(5, Some(40.0), Some(86.0), &[1200, 1200]));
-    assert_eq!(r5.gpu.severity, ThermalSeverity::Crit);
-    assert_eq!(r5.gpu.event, Some(ThermalEvent::Crit));
+    // Pico de crítico ainda não promove: precisa do sustain próprio em Crit.
+    let r5 = engine.evaluate(&sample(5, Some(40.0), Some(86.0), running_fans()));
+    assert_eq!(r5.gpu.severity, ThermalSeverity::Warn);
+    assert_eq!(r5.gpu.event, None);
+
+    let r9 = engine.evaluate(&sample(9, Some(40.0), Some(86.0), running_fans()));
+    assert_eq!(r9.gpu.severity, ThermalSeverity::Crit);
+    assert_eq!(r9.gpu.event, Some(ThermalEvent::Crit));
 }
 
 #[test]
-fn warn_escalates_to_crit_even_when_already_in_warn() {
+fn warn_escalates_to_crit_only_after_crit_sustain() {
     let mut engine = ThermalEngine::new(config());
 
-    engine.evaluate(&sample(0, Some(85.0), Some(50.0), &[1200, 1200]));
-    let warn = engine.evaluate(&sample(4, Some(85.0), Some(50.0), &[1200, 1200]));
+    engine.evaluate(&sample(0, Some(85.0), Some(50.0), running_fans()));
+    let warn = engine.evaluate(&sample(4, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(warn.cpu.severity, ThermalSeverity::Warn);
     assert_eq!(warn.cpu.event, Some(ThermalEvent::Warn));
 
-    // Sem esperar novo sustain: já em Warn, ultrapassar o crítico escala para Crit.
-    let crit = engine.evaluate(&sample(5, Some(96.0), Some(50.0), &[1200, 1200]));
+    // Pico momentâneo >= crit_c por menos que sustain_secs não promove.
+    let peak = engine.evaluate(&sample(5, Some(96.0), Some(50.0), running_fans()));
+    assert_eq!(peak.cpu.severity, ThermalSeverity::Warn);
+    assert_eq!(peak.cpu.event, None);
+
+    // Cair abaixo de crit_c (continuando em Warn) limpa o sustain de Crit.
+    let below_crit = engine.evaluate(&sample(7, Some(90.0), Some(50.0), running_fans()));
+    assert_eq!(below_crit.cpu.severity, ThermalSeverity::Warn);
+    assert_eq!(below_crit.cpu.event, None);
+
+    // Novo início de sustain de Crit em t=8.
+    let start = engine.evaluate(&sample(8, Some(96.0), Some(50.0), running_fans()));
+    assert_eq!(start.cpu.severity, ThermalSeverity::Warn);
+    assert_eq!(start.cpu.event, None);
+
+    let almost = engine.evaluate(&sample(11, Some(96.0), Some(50.0), running_fans()));
+    assert_eq!(almost.cpu.severity, ThermalSeverity::Warn);
+    assert_eq!(almost.cpu.event, None);
+
+    let crit = engine.evaluate(&sample(12, Some(96.0), Some(50.0), running_fans()));
     assert_eq!(crit.cpu.severity, ThermalSeverity::Crit);
     assert_eq!(crit.cpu.event, Some(ThermalEvent::Crit));
 }
@@ -84,16 +138,16 @@ fn warn_escalates_to_crit_even_when_already_in_warn() {
 fn hysteresis_keeps_warn_until_release_threshold_and_notifies_recovery() {
     let mut engine = ThermalEngine::new(config());
 
-    engine.evaluate(&sample(0, Some(85.0), Some(50.0), &[1200, 1200]));
-    let warn = engine.evaluate(&sample(4, Some(85.0), Some(50.0), &[1200, 1200]));
+    engine.evaluate(&sample(0, Some(85.0), Some(50.0), running_fans()));
+    let warn = engine.evaluate(&sample(4, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(warn.cpu.severity, ThermalSeverity::Warn);
 
     // 76 > 80 - 5 = 75: continua em Warn.
-    let band = engine.evaluate(&sample(5, Some(76.0), Some(50.0), &[1200, 1200]));
+    let band = engine.evaluate(&sample(5, Some(76.0), Some(50.0), running_fans()));
     assert_eq!(band.cpu.severity, ThermalSeverity::Warn);
     assert_eq!(band.cpu.event, None);
 
-    let recovered = engine.evaluate(&sample(6, Some(75.0), Some(50.0), &[1200, 1200]));
+    let recovered = engine.evaluate(&sample(6, Some(75.0), Some(50.0), running_fans()));
     assert_eq!(recovered.cpu.severity, ThermalSeverity::Normal);
     assert_eq!(recovered.cpu.event, Some(ThermalEvent::Recovered));
 }
@@ -104,18 +158,18 @@ fn notify_recovery_false_resets_state_silently_and_allows_new_alert_later() {
     cfg.notify_recovery = false;
     let mut engine = ThermalEngine::new(cfg);
 
-    engine.evaluate(&sample(0, Some(85.0), Some(50.0), &[1200, 1200]));
-    let warn = engine.evaluate(&sample(4, Some(85.0), Some(50.0), &[1200, 1200]));
+    engine.evaluate(&sample(0, Some(85.0), Some(50.0), running_fans()));
+    let warn = engine.evaluate(&sample(4, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(warn.cpu.severity, ThermalSeverity::Warn);
 
     // Recupera sem emitir evento, mas o estado volta a Normal.
-    let recovered = engine.evaluate(&sample(5, Some(75.0), Some(50.0), &[1200, 1200]));
+    let recovered = engine.evaluate(&sample(5, Some(75.0), Some(50.0), running_fans()));
     assert_eq!(recovered.cpu.severity, ThermalSeverity::Normal);
     assert_eq!(recovered.cpu.event, None);
 
     // Depois do cooldown, novo episódio precisa disparar novo alerta.
-    engine.evaluate(&sample(25, Some(85.0), Some(50.0), &[1200, 1200]));
-    let again = engine.evaluate(&sample(29, Some(85.0), Some(50.0), &[1200, 1200]));
+    engine.evaluate(&sample(25, Some(85.0), Some(50.0), running_fans()));
+    let again = engine.evaluate(&sample(29, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(again.cpu.severity, ThermalSeverity::Warn);
     assert_eq!(again.cpu.event, Some(ThermalEvent::Warn));
 }
@@ -124,74 +178,149 @@ fn notify_recovery_false_resets_state_silently_and_allows_new_alert_later() {
 fn cooldown_blocks_reactivation_until_elapsed() {
     let mut engine = ThermalEngine::new(config());
 
-    engine.evaluate(&sample(0, Some(85.0), Some(50.0), &[1200, 1200]));
-    let warn = engine.evaluate(&sample(4, Some(85.0), Some(50.0), &[1200, 1200]));
+    engine.evaluate(&sample(0, Some(85.0), Some(50.0), running_fans()));
+    let warn = engine.evaluate(&sample(4, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(warn.cpu.event, Some(ThermalEvent::Warn));
 
     // Recupera em t=5; cooldown de 20s libera em t=25.
-    let recovered = engine.evaluate(&sample(5, Some(70.0), Some(50.0), &[1200, 1200]));
+    let recovered = engine.evaluate(&sample(5, Some(70.0), Some(50.0), running_fans()));
     assert_eq!(recovered.cpu.event, Some(ThermalEvent::Recovered));
 
-    let hot = engine.evaluate(&sample(6, Some(85.0), Some(50.0), &[1200, 1200]));
+    let hot = engine.evaluate(&sample(6, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(hot.cpu.severity, ThermalSeverity::Normal);
     assert_eq!(hot.cpu.event, None);
 
-    let still_cooldown = engine.evaluate(&sample(24, Some(85.0), Some(50.0), &[1200, 1200]));
+    let still_cooldown = engine.evaluate(&sample(24, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(still_cooldown.cpu.severity, ThermalSeverity::Normal);
     assert_eq!(still_cooldown.cpu.event, None);
 
-    let freed = engine.evaluate(&sample(25, Some(85.0), Some(50.0), &[1200, 1200]));
+    let freed = engine.evaluate(&sample(25, Some(85.0), Some(50.0), running_fans()));
     assert_eq!(freed.cpu.severity, ThermalSeverity::Warn);
     assert_eq!(freed.cpu.event, Some(ThermalEvent::Warn));
 }
 
 #[test]
-fn fan_zero_rpm_detects_individual_stopped_fan_above_guard_temp() {
+fn fan_zero_rpm_guard_uses_component_temperature() {
+    let mut engine = ThermalEngine::new(config());
+    let fans = vec![
+        fan("cpu-fan", FanComponent::Cpu, 0),
+        fan("gpu-fan", FanComponent::Gpu, 0),
+        fan("sys-fan", FanComponent::System, 0),
+    ];
+
+    // CPU fria (40 < 55) e GPU quente (60 >= 55):
+    // - fan da CPU não conta nem alerta;
+    // - fan da GPU alerta após 3 ciclos;
+    // - fan System usa max(CPU, GPU) e alerta após 3 ciclos.
+    for cycle in 0..3u32 {
+        let r = engine.evaluate(&sample(
+            u64::from(cycle),
+            Some(40.0),
+            Some(60.0),
+            fans.clone(),
+        ));
+
+        let cpu_fan = find_fan(&r, "cpu-fan");
+        assert_eq!(cpu_fan.component, FanComponent::Cpu);
+        assert_eq!(cpu_fan.consecutive_cycles, 0);
+        assert!(!cpu_fan.zero_rpm);
+        assert!(!cpu_fan.alert);
+
+        let gpu_fan = find_fan(&r, "gpu-fan");
+        assert_eq!(gpu_fan.component, FanComponent::Gpu);
+        assert_eq!(gpu_fan.consecutive_cycles, cycle + 1);
+        assert_eq!(gpu_fan.zero_rpm, cycle == 2);
+        assert_eq!(gpu_fan.alert, cycle == 2);
+
+        let sys_fan = find_fan(&r, "sys-fan");
+        assert_eq!(sys_fan.component, FanComponent::System);
+        assert_eq!(sys_fan.consecutive_cycles, cycle + 1);
+        assert_eq!(sys_fan.zero_rpm, cycle == 2);
+        assert_eq!(sys_fan.alert, cycle == 2);
+    }
+}
+
+#[test]
+fn fan_zero_rpm_counter_is_preserved_by_id_across_reordering_and_omission() {
     let mut engine = ThermalEngine::new(config());
 
-    // GPU acima da guarda (55) mesmo com CPU fria: guarda usa a maior temperatura.
-    let f1 = engine.evaluate(&sample(0, Some(40.0), Some(60.0), &[0, 1500]));
-    assert_eq!(f1.fans.len(), 2);
-    assert_eq!(f1.fans[0].consecutive_cycles, 1);
-    assert!(!f1.fans[0].zero_rpm);
-    assert!(!f1.fans[0].alert);
-    assert_eq!(f1.fans[1].consecutive_cycles, 0);
-    assert!(!f1.fans[1].zero_rpm);
+    let r0 = engine.evaluate(&sample(
+        0,
+        Some(60.0),
+        Some(60.0),
+        vec![
+            fan("cpu-a", FanComponent::Cpu, 0),
+            fan("gpu-b", FanComponent::Gpu, 0),
+        ],
+    ));
+    assert_eq!(find_fan(&r0, "cpu-a").consecutive_cycles, 1);
+    assert_eq!(find_fan(&r0, "gpu-b").consecutive_cycles, 1);
 
-    let f2 = engine.evaluate(&sample(1, Some(40.0), Some(60.0), &[0, 1500]));
-    assert_eq!(f2.fans[0].consecutive_cycles, 2);
-    assert!(!f2.fans[0].zero_rpm);
+    // gpu-b muda de posição, cpu-a é omitida e uma fan nova aparece:
+    // o contador da fan nova começa em 1 e não herda o da cpu-a.
+    let r1 = engine.evaluate(&sample(
+        1,
+        Some(60.0),
+        Some(60.0),
+        vec![
+            fan("nova", FanComponent::System, 0),
+            fan("gpu-b", FanComponent::Gpu, 0),
+        ],
+    ));
+    assert_eq!(find_fan(&r1, "nova").consecutive_cycles, 1);
+    assert!(!find_fan(&r1, "nova").zero_rpm);
+    assert_eq!(find_fan(&r1, "gpu-b").consecutive_cycles, 2);
+    assert!(!find_fan(&r1, "gpu-b").alert);
 
-    let f3 = engine.evaluate(&sample(2, Some(40.0), Some(60.0), &[0, 1500]));
-    assert_eq!(f3.fans[0].consecutive_cycles, 3);
-    assert!(f3.fans[0].zero_rpm);
-    assert!(f3.fans[0].alert);
-    assert!(!f3.fans[1].zero_rpm);
-    assert!(!f3.fans[1].alert);
+    // cpu-a volta em ordem trocada mantendo o contador preservado em 2;
+    // gpu-b chega a 3 e dispara alerta.
+    let r2 = engine.evaluate(&sample(
+        2,
+        Some(60.0),
+        Some(60.0),
+        vec![
+            fan("gpu-b", FanComponent::Gpu, 0),
+            fan("cpu-a", FanComponent::Cpu, 0),
+        ],
+    ));
+    let cpu_a = find_fan(&r2, "cpu-a");
+    assert_eq!(cpu_a.consecutive_cycles, 2);
+    assert!(!cpu_a.zero_rpm);
+    assert!(!cpu_a.alert);
+    let gpu_b = find_fan(&r2, "gpu-b");
+    assert_eq!(gpu_b.consecutive_cycles, 3);
+    assert!(gpu_b.zero_rpm);
+    assert!(gpu_b.alert);
 
-    let f4 = engine.evaluate(&sample(3, Some(40.0), Some(60.0), &[0, 1500]));
-    assert!(f4.fans[0].zero_rpm);
-    assert!(!f4.fans[0].alert, "alerta só na detecção inicial");
-
-    // Ventoinha 0 volta a girar: zera o contador dela e permite novo alerta futuro.
-    let spinning = engine.evaluate(&sample(4, Some(40.0), Some(60.0), &[1500, 1500]));
-    assert_eq!(spinning.fans[0].consecutive_cycles, 0);
-    assert!(!spinning.fans[0].zero_rpm);
-
-    engine.evaluate(&sample(5, Some(40.0), Some(60.0), &[0, 1500]));
-    engine.evaluate(&sample(6, Some(40.0), Some(60.0), &[0, 1500]));
-    let again = engine.evaluate(&sample(7, Some(40.0), Some(60.0), &[0, 1500]));
-    assert_eq!(again.fans[0].consecutive_cycles, 3);
-    assert!(again.fans[0].zero_rpm);
-    assert!(again.fans[0].alert);
+    let r3 = engine.evaluate(&sample(
+        3,
+        Some(60.0),
+        Some(60.0),
+        vec![
+            fan("cpu-a", FanComponent::Cpu, 0),
+            fan("gpu-b", FanComponent::Gpu, 0),
+        ],
+    ));
+    let cpu_a = find_fan(&r3, "cpu-a");
+    assert_eq!(cpu_a.consecutive_cycles, 3);
+    assert!(cpu_a.zero_rpm);
+    assert!(cpu_a.alert);
+    let gpu_b = find_fan(&r3, "gpu-b");
+    assert_eq!(gpu_b.consecutive_cycles, 4);
+    assert!(gpu_b.zero_rpm);
+    assert!(!gpu_b.alert, "alerta só na detecção inicial");
 }
 
 #[test]
 fn fan_zero_rpm_respects_temperature_guard_and_resets_when_cooling() {
     let mut engine = ThermalEngine::new(config());
+    let fans = vec![
+        fan("fan-a", FanComponent::System, 0),
+        fan("fan-b", FanComponent::System, 0),
+    ];
 
     for secs in 0..5 {
-        let r = engine.evaluate(&sample(secs, Some(50.0), Some(40.0), &[0, 0]));
+        let r = engine.evaluate(&sample(secs, Some(50.0), Some(40.0), fans.clone()));
         for fan in &r.fans {
             assert!(!fan.zero_rpm);
             assert!(!fan.alert);
@@ -199,19 +328,53 @@ fn fan_zero_rpm_respects_temperature_guard_and_resets_when_cooling() {
         }
     }
 
-    engine.evaluate(&sample(10, Some(40.0), Some(60.0), &[0, 0]));
-    let two = engine.evaluate(&sample(11, Some(40.0), Some(60.0), &[0, 0]));
-    assert_eq!(two.fans[0].consecutive_cycles, 2);
+    engine.evaluate(&sample(10, Some(40.0), Some(60.0), fans.clone()));
+    let two = engine.evaluate(&sample(11, Some(40.0), Some(60.0), fans.clone()));
+    assert_eq!(find_fan(&two, "fan-a").consecutive_cycles, 2);
 
     // Cair abaixo da guarda zera os contadores.
-    let cooled = engine.evaluate(&sample(12, Some(50.0), Some(40.0), &[0, 0]));
-    assert_eq!(cooled.fans[0].consecutive_cycles, 0);
-    assert_eq!(cooled.fans[1].consecutive_cycles, 0);
+    let cooled = engine.evaluate(&sample(12, Some(50.0), Some(40.0), fans.clone()));
+    assert_eq!(find_fan(&cooled, "fan-a").consecutive_cycles, 0);
+    assert_eq!(find_fan(&cooled, "fan-b").consecutive_cycles, 0);
 
-    engine.evaluate(&sample(13, Some(40.0), Some(60.0), &[0, 0]));
-    engine.evaluate(&sample(14, Some(40.0), Some(60.0), &[0, 0]));
-    let alert = engine.evaluate(&sample(15, Some(40.0), Some(60.0), &[0, 0]));
-    assert_eq!(alert.fans[0].consecutive_cycles, 3);
-    assert!(alert.fans[0].alert);
-    assert!(alert.fans[1].alert);
+    engine.evaluate(&sample(13, Some(40.0), Some(60.0), fans.clone()));
+    engine.evaluate(&sample(14, Some(40.0), Some(60.0), fans.clone()));
+    let alert = engine.evaluate(&sample(15, Some(40.0), Some(60.0), fans));
+    assert_eq!(find_fan(&alert, "fan-a").consecutive_cycles, 3);
+    assert!(find_fan(&alert, "fan-a").alert);
+    assert!(find_fan(&alert, "fan-b").alert);
+}
+
+#[test]
+fn fan_zero_rpm_resets_individual_fan_when_it_spins() {
+    let mut engine = ThermalEngine::new(config());
+
+    let stopped = vec![
+        fan("fan-0", FanComponent::System, 0),
+        fan("fan-1", FanComponent::System, 1500),
+    ];
+    engine.evaluate(&sample(0, Some(60.0), Some(60.0), stopped.clone()));
+    let two = engine.evaluate(&sample(1, Some(60.0), Some(60.0), stopped.clone()));
+    assert_eq!(find_fan(&two, "fan-0").consecutive_cycles, 2);
+    assert_eq!(find_fan(&two, "fan-1").consecutive_cycles, 0);
+
+    // fan-0 volta a girar: zera o contador dela e permite novo alerta futuro.
+    let spinning = engine.evaluate(&sample(
+        2,
+        Some(60.0),
+        Some(60.0),
+        vec![
+            fan("fan-0", FanComponent::System, 1500),
+            fan("fan-1", FanComponent::System, 1500),
+        ],
+    ));
+    assert_eq!(find_fan(&spinning, "fan-0").consecutive_cycles, 0);
+    assert!(!find_fan(&spinning, "fan-0").zero_rpm);
+
+    engine.evaluate(&sample(3, Some(60.0), Some(60.0), stopped.clone()));
+    engine.evaluate(&sample(4, Some(60.0), Some(60.0), stopped.clone()));
+    let again = engine.evaluate(&sample(5, Some(60.0), Some(60.0), stopped));
+    assert_eq!(find_fan(&again, "fan-0").consecutive_cycles, 3);
+    assert!(find_fan(&again, "fan-0").zero_rpm);
+    assert!(find_fan(&again, "fan-0").alert);
 }

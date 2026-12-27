@@ -60,6 +60,7 @@ pub struct ThermalConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DisplayTarget {
     pub name: String,
+    pub device: String,
     pub width: u32,
     pub height: u32,
     pub refresh_hz: u32,
@@ -77,7 +78,8 @@ pub struct AppLaunch {
 pub struct ProfileConfig {
     #[serde(default)]
     pub description: String,
-    pub power_plan: String,
+    #[serde(default)]
+    pub power_plan: Option<String>,
     #[serde(default)]
     pub displays: Vec<DisplayTarget>,
     #[serde(default)]
@@ -103,9 +105,10 @@ impl AppConfig {
             "trabalho".to_string(),
             ProfileConfig {
                 description: "Setup de trabalho".to_string(),
-                power_plan: "Equilibrado".to_string(),
+                power_plan: Some("Equilibrado".to_string()),
                 displays: vec![DisplayTarget {
                     name: "Principal".to_string(),
+                    device: "\\\\.\\DISPLAY1".to_string(),
                     width: 2560,
                     height: 1440,
                     refresh_hz: 120,
@@ -130,9 +133,10 @@ impl AppConfig {
             "dev-pessoal".to_string(),
             ProfileConfig {
                 description: "Desenvolvimento pessoal".to_string(),
-                power_plan: "Alto desempenho".to_string(),
+                power_plan: Some("Alto desempenho".to_string()),
                 displays: vec![DisplayTarget {
                     name: "Principal".to_string(),
+                    device: "\\\\.\\DISPLAY1".to_string(),
                     width: 2560,
                     height: 1440,
                     refresh_hz: 144,
@@ -157,9 +161,10 @@ impl AppConfig {
             "jogo".to_string(),
             ProfileConfig {
                 description: "Sessão de jogos".to_string(),
-                power_plan: "Alto desempenho".to_string(),
+                power_plan: Some("Alto desempenho".to_string()),
                 displays: vec![DisplayTarget {
                     name: "Principal".to_string(),
+                    device: "\\\\.\\DISPLAY1".to_string(),
                     width: 2560,
                     height: 1440,
                     refresh_hz: 144,
@@ -177,9 +182,10 @@ impl AppConfig {
             "parsec".to_string(),
             ProfileConfig {
                 description: "Acesso remoto via Parsec".to_string(),
-                power_plan: "Alto desempenho".to_string(),
+                power_plan: Some("Alto desempenho".to_string()),
                 displays: vec![DisplayTarget {
                     name: "Virtual".to_string(),
+                    device: "\\\\.\\DISPLAY1".to_string(),
                     width: 1920,
                     height: 1080,
                     refresh_hz: 60,
@@ -200,7 +206,7 @@ impl AppConfig {
             },
             telegram: TelegramConfig {
                 enabled: false,
-                bot_token_env: "PC_GUARD_TELEGRAM_BOT_TOKEN".to_string(),
+                bot_token_env: "PC_GUARD_TELEGRAM_TOKEN".to_string(),
                 chat_id_env: "PC_GUARD_TELEGRAM_CHAT_ID".to_string(),
                 secrets_file: "secrets.toml".to_string(),
                 max_retries: 3,
@@ -284,7 +290,20 @@ impl AppConfig {
         }
 
         for (name, profile) in &self.profiles {
+            if let Some(power_plan) = &profile.power_plan {
+                if power_plan.trim().is_empty() {
+                    return Err(ConfigError::InvalidValue(format!(
+                        "power_plan do perfil '{name}' não pode ser vazio"
+                    )));
+                }
+            }
             for display in &profile.displays {
+                if display.device.trim().is_empty() {
+                    return Err(ConfigError::InvalidValue(format!(
+                        "display '{}' do perfil '{name}' tem device vazio",
+                        display.name
+                    )));
+                }
                 if display.refresh_hz == 0 {
                     return Err(ConfigError::InvalidRefreshHz(0));
                 }
