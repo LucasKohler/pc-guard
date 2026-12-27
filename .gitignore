@@ -3,3 +3,5 @@
 .env
 config.local.toml
 *.log
+.env.*
+.agents/tmp/
