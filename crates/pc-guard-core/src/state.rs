@@ -85,23 +85,37 @@ impl StateStore {
             unique
         ));
 
+        self.save_with_temp_path(state, &temp_path)
+    }
+
+    fn save_with_temp_path(&self, state: &State, temp_path: &Path) -> Result<(), StateError> {
         let payload = serde_json::to_vec_pretty(state)?;
-        let write_result = (|| -> Result<(), StateError> {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temp_path)?;
+
+        // Se create_new falhar (ex.: AlreadyExists), o arquivo não é nosso e não
+        // pode ser removido no tratamento de erro.
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(temp_path)?;
+
+        let write_result = (|| -> std::io::Result<()> {
             file.write_all(&payload)?;
             file.sync_all()?;
-            drop(file);
-            fs::rename(&temp_path, &self.path)?;
             Ok(())
         })();
+        drop(file);
 
-        if write_result.is_err() {
-            let _ = fs::remove_file(&temp_path);
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(temp_path);
+            return Err(StateError::Io(err));
         }
-        write_result
+
+        if let Err(err) = fs::rename(temp_path, &self.path) {
+            let _ = fs::remove_file(temp_path);
+            return Err(StateError::Io(err));
+        }
+
+        Ok(())
     }
 
     pub fn mark_power_record_processed(
@@ -124,5 +138,33 @@ impl StateStore {
             .last_power_record_id
             .map(|last| record_id <= last)
             .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_create_new_does_not_delete_preexisting_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("state.json");
+        let temp = dir.path().join(".state.json.preexisting.tmp");
+        let sentinel = "conteudo preexistente";
+        fs::write(&temp, sentinel).unwrap();
+
+        let store = StateStore::new(&target);
+        let err = store
+            .save_with_temp_path(&State::default(), &temp)
+            .expect_err("create_new deve falhar com AlreadyExists");
+
+        match err {
+            StateError::Io(io_err) => {
+                assert_eq!(io_err.kind(), std::io::ErrorKind::AlreadyExists)
+            }
+            other => panic!("erro inesperado: {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(&temp).unwrap(), sentinel);
+        assert!(!target.exists());
     }
 }

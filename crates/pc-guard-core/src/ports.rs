@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 
+use crate::config::ProfileConfig;
 use crate::state::ProfileSnapshot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,12 @@ pub struct Alert {
     pub message: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProfileApplyReport {
+    pub dry_run: bool,
+    pub actions: Vec<String>,
+}
+
 pub trait PowerEventSource: Send + Sync {
     fn poll_power_events(&self) -> anyhow::Result<Vec<PowerEvent>>;
 }
@@ -48,7 +55,7 @@ pub trait AlertSink: Send + Sync {
 
 pub trait ProfileBackend: Send + Sync {
     fn list_profiles(&self) -> anyhow::Result<Vec<String>>;
-    fn apply_profile(&self, name: &str, dry_run: bool) -> anyhow::Result<()>;
+    fn apply(&self, profile: &ProfileConfig, dry_run: bool) -> anyhow::Result<ProfileApplyReport>;
     fn revert_profile(&self) -> anyhow::Result<()>;
     fn snapshot_current(&self) -> anyhow::Result<Option<ProfileSnapshot>>;
 }

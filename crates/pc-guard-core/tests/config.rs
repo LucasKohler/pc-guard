@@ -9,9 +9,11 @@ start_minimized = false
 
 [telegram]
 enabled = false
-bot_token = ""
-chat_id = ""
-timeout_secs = 10
+bot_token_env = "PC_GUARD_TELEGRAM_BOT_TOKEN"
+chat_id_env = "PC_GUARD_TELEGRAM_CHAT_ID"
+secrets_file = "secrets.toml"
+max_retries = 3
+base_backoff_secs = 2
 
 [power]
 enabled = true
@@ -20,19 +22,23 @@ event_ids = [41, 6008]
 
 [thermal]
 refresh_hz = {refresh}
-high_temp_celsius = 80.0
-hysteresis_celsius = 5.0
+cpu_warn_c = 80.0
+cpu_crit_c = 95.0
+gpu_warn_c = 75.0
+gpu_crit_c = 88.0
+hysteresis_c = 5.0
 sustain_secs = 4
 cooldown_secs = 20
-recovery_enabled = true
-fan_zero_rpm_guard_celsius = 55.0
+fan_zero_rpm_guard_temp_c = 55.0
 fan_zero_rpm_cycles = 3
+notify_recovery = true
 
 [profiles.trabalho]
 description = "Trabalho"
-monitors = [{{ name = "Principal", width = 2560, height = 1440, refresh_hz = 120 }}]
 power_plan = "Equilibrado"
-apps = ["outlook"]
+displays = [{{ name = "Principal", width = 2560, height = 1440, refresh_hz = 120 }}]
+launch_apps = [{{ name = "Outlook", executable = "outlook.exe", args = [] }}]
+close_apps = ["steam"]
 "#
     )
 }
@@ -52,12 +58,81 @@ fn default_starter_has_required_profiles_and_sections() {
     assert_eq!(cfg.profiles.len(), STARTER_PROFILES.len());
 
     let toml = cfg.to_toml_string().expect("serializar TOML");
-    for section in ["[general]", "[telegram]", "[power]", "[thermal]", "[profiles."] {
-        assert!(toml.contains(section), "seção ausente no TOML: {section}\n{toml}");
+    for section in [
+        "[general]",
+        "[telegram]",
+        "[power]",
+        "[thermal]",
+        "[profiles.",
+    ] {
+        assert!(
+            toml.contains(section),
+            "seção ausente no TOML: {section}\n{toml}"
+        );
     }
 
     let reparsed = AppConfig::from_toml_str(&toml).expect("reparsear TOML");
     assert_eq!(reparsed, cfg);
+}
+
+#[test]
+fn telegram_config_uses_environment_and_secrets_contract_without_plaintext_token() {
+    let cfg = AppConfig::default_starter();
+    let telegram = &cfg.telegram;
+
+    assert!(!telegram.bot_token_env.is_empty());
+    assert!(!telegram.chat_id_env.is_empty());
+    assert!(!telegram.secrets_file.is_empty());
+    assert!(telegram.max_retries > 0);
+    assert!(telegram.base_backoff_secs > 0);
+
+    let toml = cfg.to_toml_string().expect("serializar TOML");
+    for key in [
+        "bot_token_env",
+        "chat_id_env",
+        "secrets_file",
+        "max_retries",
+        "base_backoff_secs",
+    ] {
+        assert!(toml.contains(key), "chave ausente no TOML: {key}\n{toml}");
+    }
+    assert!(
+        !toml.contains("bot_token ="),
+        "não deve serializar bot_token em claro:\n{toml}"
+    );
+    assert!(
+        !toml.contains("chat_id ="),
+        "não deve serializar chat_id em claro:\n{toml}"
+    );
+
+    let reparsed = AppConfig::from_toml_str(&toml).expect("reparsear TOML");
+    assert_eq!(reparsed.telegram, cfg.telegram);
+}
+
+#[test]
+fn profile_vectors_default_and_only_power_plan_and_close_apps_is_accepted() {
+    let toml = format!(
+        "{}\n[profiles.minimo]\npower_plan = \"Equilibrado\"\nclose_apps = [\"steam\", \"discord\"]\n",
+        toml_with_refresh("2")
+    );
+    let cfg = AppConfig::from_toml_str(&toml).expect("perfil mínimo deve ser aceito");
+    let profile = cfg.profiles.get("minimo").expect("perfil minimo");
+
+    assert_eq!(profile.power_plan, "Equilibrado");
+    assert_eq!(profile.close_apps, vec!["steam", "discord"]);
+    assert!(profile.description.is_empty());
+    assert!(profile.displays.is_empty());
+    assert!(profile.launch_apps.is_empty());
+}
+
+#[test]
+fn starter_profiles_use_displays_and_launch_apps() {
+    let cfg = AppConfig::default_starter();
+    let trabalho = cfg.profiles.get("trabalho").unwrap();
+    assert!(!trabalho.displays.is_empty());
+    assert!(!trabalho.launch_apps.is_empty());
+    assert!(!trabalho.close_apps.is_empty());
+    assert_eq!(trabalho.displays[0].refresh_hz, 120);
 }
 
 #[test]
@@ -86,5 +161,8 @@ fn rejects_invalid_refresh_hz_values_in_toml() {
 fn rejects_malformed_toml() {
     let err = AppConfig::from_toml_str("[general\nlog_level = 'info'")
         .expect_err("TOML malformado deve falhar");
-    assert!(matches!(err, ConfigError::InvalidToml(_)), "erro: {err:?}");
+    assert!(
+        matches!(err, ConfigError::InvalidToml(_)),
+        "erro: {err:?}"
+    );
 }

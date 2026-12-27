@@ -1,6 +1,8 @@
 use chrono::Utc;
+use pc_guard_core::config::ProfileConfig;
 use pc_guard_core::ports::{
-    Alert, AlertSink, PowerEvent, PowerEventSource, ProfileBackend, Telemetry, TelemetrySource,
+    Alert, AlertSink, PowerEvent, PowerEventSource, ProfileApplyReport, ProfileBackend, Telemetry,
+    TelemetrySource,
 };
 use pc_guard_core::state::ProfileSnapshot;
 
@@ -38,8 +40,15 @@ impl ProfileBackend for Dummy {
         Ok(vec!["trabalho".to_string()])
     }
 
-    fn apply_profile(&self, _name: &str, _dry_run: bool) -> anyhow::Result<()> {
-        Ok(())
+    fn apply(
+        &self,
+        profile: &ProfileConfig,
+        dry_run: bool,
+    ) -> anyhow::Result<ProfileApplyReport> {
+        Ok(ProfileApplyReport {
+            dry_run,
+            actions: vec![format!("power_plan:{}", profile.power_plan)],
+        })
     }
 
     fn revert_profile(&self) -> anyhow::Result<()> {
@@ -52,13 +61,29 @@ impl ProfileBackend for Dummy {
 }
 
 #[test]
-fn ports_are_implementable_and_telemetry_reports_max_temperature() {
+fn ports_are_implementable_and_profile_apply_returns_action_report() {
     let dummy = Dummy;
     assert_eq!(dummy.poll_power_events().unwrap().len(), 1);
     assert_eq!(dummy.sample().unwrap().max_temp_c(), Some(70.0));
-    dummy.send(&Alert { title: "t".into(), message: "m".into() }).unwrap();
+    dummy
+        .send(&Alert {
+            title: "t".into(),
+            message: "m".into(),
+        })
+        .unwrap();
     assert_eq!(dummy.list_profiles().unwrap(), vec!["trabalho"]);
-    dummy.apply_profile("trabalho", true).unwrap();
+
+    let profile = ProfileConfig {
+        description: "Trabalho".into(),
+        power_plan: "Equilibrado".into(),
+        displays: vec![],
+        launch_apps: vec![],
+        close_apps: vec!["steam".into()],
+    };
+    let report = dummy.apply(&profile, true).unwrap();
+    assert!(report.dry_run);
+    assert_eq!(report.actions, vec!["power_plan:Equilibrado"]);
+
     dummy.revert_profile().unwrap();
     assert!(dummy.snapshot_current().unwrap().is_none());
 }

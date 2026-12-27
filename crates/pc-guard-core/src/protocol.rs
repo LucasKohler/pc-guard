@@ -11,14 +11,17 @@ pub struct IpcRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum IpcCommand {
     GetStatus,
     ListProfiles,
     ApplyProfile { name: String, dry_run: bool },
     RevertProfile,
     ReloadConfig,
-    SendTestAlert { message: String },
+    SendTestAlert {
+        #[serde(default)]
+        message: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

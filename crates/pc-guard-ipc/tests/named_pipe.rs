@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pc_guard_core::protocol::{IpcCommand, IpcRequest, IpcResponse};
 use pc_guard_ipc::{
-    connect_named_pipe, current_user_pipe_sddl, read_ndjson, serve_pipe_listener, write_ndjson,
-    write_raw_line, FnHandler, NamedPipeListener,
+    connect_named_pipe, current_user_pipe_sddl, pipe_sddl, pipe_sddl_for_sids, read_ndjson,
+    serve_pipe_listener, write_ndjson, write_raw_line, FnHandler, NamedPipeListener,
 };
 use serde_json::json;
 use tokio::io::BufReader;
@@ -119,8 +119,59 @@ fn pipe_security_descriptor_is_restricted_to_system_admins_and_user() {
     assert!(sddl.contains(";;;BA)"), "sem Administrators: {sddl}");
     assert!(!sddl.contains(";;;WD)"), "não deve liberar Everyone: {sddl}");
     assert!(!sddl.contains(";;;AU)"), "não deve liberar Authenticated Users: {sddl}");
+    assert!(!sddl.contains(";;;AN)"), "não deve liberar Anonymous: {sddl}");
     assert!(
         sddl.contains(";;;S-1-"),
         "deve conter SID do usuário atual: {sddl}"
+    );
+}
+
+#[test]
+fn pipe_sddl_with_explicit_user_sid_while_service_is_system_does_not_duplicate_sy() {
+    let user_sid = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+    let sddl =
+        pipe_sddl_for_sids("S-1-5-18", Some(user_sid)).expect("gerar SDDL com SID explícito");
+
+    assert!(sddl.starts_with("D:P"), "sddl inesperado: {sddl}");
+    assert_eq!(
+        sddl.matches("(A;;").count(),
+        3,
+        "deve ter SYSTEM, Administrators e usuário explícito: {sddl}"
+    );
+    assert_eq!(sddl.matches(";;;SY)").count(), 1, "SY duplicado: {sddl}");
+    assert_eq!(sddl.matches(";;;BA)").count(), 1, "BA duplicado: {sddl}");
+    assert_eq!(
+        sddl.matches(&format!(";;;{user_sid})")).count(),
+        1,
+        "SID do usuário ausente ou duplicado: {sddl}"
+    );
+    assert!(!sddl.contains(";;;WD)"), "não deve incluir Everyone: {sddl}");
+    assert!(!sddl.contains(";;;AN)"), "não deve incluir Anonymous: {sddl}");
+
+    let direct = pipe_sddl(Some(user_sid)).expect("pipe_sddl com usuário explícito");
+    assert!(direct.contains(&format!(";;;{user_sid})")), "{direct}");
+    assert_eq!(direct.matches(";;;SY)").count(), 1, "{direct}");
+    assert!(!direct.contains(";;;WD)"));
+    assert!(!direct.contains(";;;AN)"));
+}
+
+#[test]
+fn pipe_sddl_deduplicates_system_current_sid_and_rejects_invalid_or_public_sids() {
+    let system_only = pipe_sddl_for_sids("S-1-5-18", None).expect("SDDL do SYSTEM");
+    assert_eq!(system_only.matches("(A;;").count(), 2, "{system_only}");
+    assert_eq!(system_only.matches(";;;SY)").count(), 1, "{system_only}");
+    assert_eq!(system_only.matches(";;;BA)").count(), 1, "{system_only}");
+
+    for bad in ["WD", "AN", "S-1-1-0", "S-1-5-7", "S-1-5-abc", "not-a-sid"] {
+        assert!(
+            pipe_sddl(Some(bad)).is_err(),
+            "SID inválido/proibido deveria ser rejeitado: {bad}"
+        );
+    }
+
+    let pipe_name = unique_pipe_name();
+    assert!(
+        NamedPipeListener::bind_with_allowed_user(&pipe_name, Some("WD")).is_err(),
+        "listener deve validar o SID autorizado"
     );
 }

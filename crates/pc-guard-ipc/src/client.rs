@@ -24,7 +24,15 @@ where
     pub async fn request(&mut self, request: IpcRequest) -> Result<IpcResponse, IpcError> {
         write_ndjson(&mut self.writer, &request).await?;
         match read_ndjson::<_, IpcResponse>(&mut self.reader).await? {
-            Some(response) => Ok(response),
+            Some(response) => {
+                if response.id != request.id {
+                    return Err(IpcError::IdMismatch {
+                        expected: request.id,
+                        actual: response.id,
+                    });
+                }
+                Ok(response)
+            }
             None => Err(IpcError::Protocol(
                 "conexão encerrada antes da resposta".to_string(),
             )),

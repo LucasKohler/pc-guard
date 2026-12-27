@@ -1,22 +1,39 @@
 use std::sync::Arc;
 
-use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
+use tokio::net::windows::named_pipe::{
+    ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
+};
 
 use crate::error::IpcError;
 use crate::server::{serve_connection, RequestHandler};
 
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\pc-guard";
 
+const SID_SYSTEM: &str = "S-1-5-18";
+const SID_ADMINISTRATORS: &str = "S-1-5-32-544";
+const SID_EVERYONE: &str = "S-1-1-0";
+const SID_ANONYMOUS: &str = "S-1-5-7";
+
 pub struct NamedPipeListener {
     name: String,
+    sddl: String,
     pending: Option<NamedPipeServer>,
 }
 
 impl NamedPipeListener {
     pub fn bind(name: &str) -> Result<Self, IpcError> {
-        let first = create_pipe_instance(name, true)?;
+        Self::bind_with_allowed_user(name, None)
+    }
+
+    pub fn bind_with_allowed_user(
+        name: &str,
+        allowed_user_sid: Option<&str>,
+    ) -> Result<Self, IpcError> {
+        let sddl = pipe_sddl(allowed_user_sid)?;
+        let first = create_pipe_instance(name, true, &sddl)?;
         Ok(Self {
             name: name.to_string(),
+            sddl,
             pending: Some(first),
         })
     }
@@ -27,7 +44,7 @@ impl NamedPipeListener {
         })?;
         current.connect().await?;
         // A próxima instância já fica pronta antes de devolver a conexão atual.
-        let next = create_pipe_instance(&self.name, false)?;
+        let next = create_pipe_instance(&self.name, false, &self.sddl)?;
         self.pending = Some(next);
         Ok(current)
     }
@@ -56,13 +73,73 @@ where
 }
 
 pub fn current_user_pipe_sddl() -> Result<String, IpcError> {
-    let sid = current_user_sid_string()?;
-    Ok(format!(
-        "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{sid})"
-    ))
+    pipe_sddl(None)
 }
 
-fn create_pipe_instance(name: &str, first: bool) -> Result<NamedPipeServer, IpcError> {
+pub fn pipe_sddl(allowed_user_sid: Option<&str>) -> Result<String, IpcError> {
+    let authorized = match allowed_user_sid {
+        Some(sid) => validate_sid(sid)?,
+        None => validate_sid(&current_user_sid_string()?)?,
+    };
+    Ok(build_pipe_sddl(&authorized))
+}
+
+pub fn pipe_sddl_for_sids(
+    current_sid: &str,
+    allowed_user_sid: Option<&str>,
+) -> Result<String, IpcError> {
+    let current = validate_sid(current_sid)?;
+    let authorized = match allowed_user_sid {
+        Some(sid) => validate_sid(sid)?,
+        None => current,
+    };
+    Ok(build_pipe_sddl(&authorized))
+}
+
+fn validate_sid(sid: &str) -> Result<String, IpcError> {
+    let invalid = || IpcError::Protocol(format!("SID inválido: {sid}"));
+    if sid != sid.trim() || !sid.starts_with("S-1-") {
+        return Err(invalid());
+    }
+    let parts: Vec<&str> = sid.split('-').collect();
+    if parts.len() < 4
+        || parts[0] != "S"
+        || parts[1] != "1"
+        || parts[2..]
+            .iter()
+            .any(|part| part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()))
+    {
+        return Err(invalid());
+    }
+    if sid.eq_ignore_ascii_case(SID_EVERYONE) || sid.eq_ignore_ascii_case(SID_ANONYMOUS) {
+        return Err(IpcError::Protocol(format!(
+            "SID amplo não permitido na ACL do pipe: {sid}"
+        )));
+    }
+    Ok(sid.to_string())
+}
+
+fn build_pipe_sddl(authorized_sid: &str) -> String {
+    let mut principals: Vec<String> = vec!["SY".to_string(), "BA".to_string()];
+    let principal = if authorized_sid.eq_ignore_ascii_case(SID_SYSTEM) {
+        "SY".to_string()
+    } else if authorized_sid.eq_ignore_ascii_case(SID_ADMINISTRATORS) {
+        "BA".to_string()
+    } else {
+        authorized_sid.to_string()
+    };
+    if !principals.contains(&principal) {
+        principals.push(principal);
+    }
+
+    let aces: String = principals
+        .iter()
+        .map(|principal| format!("(A;;GA;;;{principal})"))
+        .collect();
+    format!("D:P{aces}")
+}
+
+fn create_pipe_instance(name: &str, first: bool, sddl: &str) -> Result<NamedPipeServer, IpcError> {
     use std::ffi::c_void;
 
     use windows::core::PCWSTR;
@@ -72,7 +149,6 @@ fn create_pipe_instance(name: &str, first: bool) -> Result<NamedPipeServer, IpcE
     };
     use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 
-    let sddl = current_user_pipe_sddl()?;
     let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
 
     unsafe {

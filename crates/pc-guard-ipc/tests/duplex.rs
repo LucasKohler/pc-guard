@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use pc_guard_core::protocol::{IpcCommand, IpcRequest, IpcResponse};
 use pc_guard_ipc::{
-    read_ndjson, serve_connection, write_ndjson, write_raw_line, FnHandler, IpcClient,
+    read_ndjson, serve_connection, write_ndjson, write_raw_line, FnHandler, IpcClient, IpcError,
 };
 use serde_json::json;
 use tokio::io::BufReader;
@@ -92,7 +92,7 @@ async fn malformed_json_and_unknown_command_do_not_kill_server() {
     // Comando desconhecido: preserva id/versão e responde erro.
     write_raw_line(
         &mut write_half,
-        r#"{"version":1,"id":"bad-cmd","command":{"kind":"explodir"}}"#,
+        r#"{"version":1,"id":"bad-cmd","command":{"type":"explodir"}}"#,
     )
     .await
     .expect("escrever comando desconhecido");
@@ -133,4 +133,44 @@ async fn malformed_json_and_unknown_command_do_not_kill_server() {
         .expect("timeout servidor")
         .expect("join");
     assert!(server_result.is_ok());
+}
+
+#[tokio::test]
+async fn client_rejects_response_with_mismatched_id() {
+    let (client_io, server_io) = tokio::io::duplex(4096);
+    let server = tokio::spawn(async move {
+        serve_connection(
+            server_io,
+            FnHandler::new(|request: IpcRequest| {
+                std::future::ready(IpcResponse {
+                    version: request.version,
+                    id: "id-errado".to_string(),
+                    ok: true,
+                    payload: None,
+                    error: None,
+                })
+            }),
+        )
+        .await
+    });
+
+    let mut client = IpcClient::new(client_io);
+    let err = tokio::time::timeout(
+        Duration::from_secs(5),
+        client.request(IpcRequest::new("esperado", IpcCommand::GetStatus)),
+    )
+    .await
+    .expect("timeout")
+    .expect_err("id divergente deve retornar erro");
+
+    match err {
+        IpcError::IdMismatch { expected, actual } => {
+            assert_eq!(expected, "esperado");
+            assert_eq!(actual, "id-errado");
+        }
+        other => panic!("erro inesperado: {other:?}"),
+    }
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
 }

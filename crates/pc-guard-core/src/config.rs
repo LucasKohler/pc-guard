@@ -28,9 +28,11 @@ pub struct GeneralConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TelegramConfig {
     pub enabled: bool,
-    pub bot_token: String,
-    pub chat_id: String,
-    pub timeout_secs: u64,
+    pub bot_token_env: String,
+    pub chat_id_env: String,
+    pub secrets_file: String,
+    pub max_retries: u32,
+    pub base_backoff_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -43,17 +45,20 @@ pub struct PowerConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ThermalConfig {
     pub refresh_hz: u32,
-    pub high_temp_celsius: f32,
-    pub hysteresis_celsius: f32,
+    pub cpu_warn_c: f32,
+    pub cpu_crit_c: f32,
+    pub gpu_warn_c: f32,
+    pub gpu_crit_c: f32,
+    pub hysteresis_c: f32,
     pub sustain_secs: u64,
     pub cooldown_secs: u64,
-    pub recovery_enabled: bool,
-    pub fan_zero_rpm_guard_celsius: f32,
+    pub fan_zero_rpm_guard_temp_c: f32,
     pub fan_zero_rpm_cycles: u32,
+    pub notify_recovery: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct MonitorConfig {
+pub struct DisplayTarget {
     pub name: String,
     pub width: u32,
     pub height: u32,
@@ -61,11 +66,24 @@ pub struct MonitorConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppLaunch {
+    pub name: String,
+    pub executable: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProfileConfig {
+    #[serde(default)]
     pub description: String,
-    pub monitors: Vec<MonitorConfig>,
     pub power_plan: String,
-    pub apps: Vec<String>,
+    #[serde(default)]
+    pub displays: Vec<DisplayTarget>,
+    #[serde(default)]
+    pub launch_apps: Vec<AppLaunch>,
+    #[serde(default)]
+    pub close_apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -85,18 +103,26 @@ impl AppConfig {
             "trabalho".to_string(),
             ProfileConfig {
                 description: "Setup de trabalho".to_string(),
-                monitors: vec![MonitorConfig {
+                power_plan: "Equilibrado".to_string(),
+                displays: vec![DisplayTarget {
                     name: "Principal".to_string(),
                     width: 2560,
                     height: 1440,
                     refresh_hz: 120,
                 }],
-                power_plan: "Equilibrado".to_string(),
-                apps: vec![
-                    "outlook".to_string(),
-                    "teams".to_string(),
-                    "excel".to_string(),
+                launch_apps: vec![
+                    AppLaunch {
+                        name: "Outlook".to_string(),
+                        executable: "outlook.exe".to_string(),
+                        args: vec![],
+                    },
+                    AppLaunch {
+                        name: "Teams".to_string(),
+                        executable: "teams.exe".to_string(),
+                        args: vec![],
+                    },
                 ],
+                close_apps: vec!["steam".to_string(), "discord".to_string()],
             },
         );
 
@@ -104,14 +130,26 @@ impl AppConfig {
             "dev-pessoal".to_string(),
             ProfileConfig {
                 description: "Desenvolvimento pessoal".to_string(),
-                monitors: vec![MonitorConfig {
+                power_plan: "Alto desempenho".to_string(),
+                displays: vec![DisplayTarget {
                     name: "Principal".to_string(),
                     width: 2560,
                     height: 1440,
                     refresh_hz: 144,
                 }],
-                power_plan: "Alto desempenho".to_string(),
-                apps: vec!["code".to_string(), "terminal".to_string()],
+                launch_apps: vec![
+                    AppLaunch {
+                        name: "VS Code".to_string(),
+                        executable: "code".to_string(),
+                        args: vec![],
+                    },
+                    AppLaunch {
+                        name: "Terminal".to_string(),
+                        executable: "wt.exe".to_string(),
+                        args: vec![],
+                    },
+                ],
+                close_apps: vec!["steam".to_string()],
             },
         );
 
@@ -119,14 +157,19 @@ impl AppConfig {
             "jogo".to_string(),
             ProfileConfig {
                 description: "Sessão de jogos".to_string(),
-                monitors: vec![MonitorConfig {
+                power_plan: "Alto desempenho".to_string(),
+                displays: vec![DisplayTarget {
                     name: "Principal".to_string(),
                     width: 2560,
                     height: 1440,
                     refresh_hz: 144,
                 }],
-                power_plan: "Alto desempenho".to_string(),
-                apps: vec!["steam".to_string()],
+                launch_apps: vec![AppLaunch {
+                    name: "Steam".to_string(),
+                    executable: "steam.exe".to_string(),
+                    args: vec![],
+                }],
+                close_apps: vec!["outlook".to_string(), "teams".to_string()],
             },
         );
 
@@ -134,14 +177,19 @@ impl AppConfig {
             "parsec".to_string(),
             ProfileConfig {
                 description: "Acesso remoto via Parsec".to_string(),
-                monitors: vec![MonitorConfig {
+                power_plan: "Alto desempenho".to_string(),
+                displays: vec![DisplayTarget {
                     name: "Virtual".to_string(),
                     width: 1920,
                     height: 1080,
                     refresh_hz: 60,
                 }],
-                power_plan: "Alto desempenho".to_string(),
-                apps: vec!["parsec".to_string()],
+                launch_apps: vec![AppLaunch {
+                    name: "Parsec".to_string(),
+                    executable: "parsec.exe".to_string(),
+                    args: vec![],
+                }],
+                close_apps: vec!["steam".to_string()],
             },
         );
 
@@ -152,9 +200,11 @@ impl AppConfig {
             },
             telegram: TelegramConfig {
                 enabled: false,
-                bot_token: String::new(),
-                chat_id: String::new(),
-                timeout_secs: 10,
+                bot_token_env: "PC_GUARD_TELEGRAM_BOT_TOKEN".to_string(),
+                chat_id_env: "PC_GUARD_TELEGRAM_CHAT_ID".to_string(),
+                secrets_file: "secrets.toml".to_string(),
+                max_retries: 3,
+                base_backoff_secs: 2,
             },
             power: PowerConfig {
                 enabled: true,
@@ -163,13 +213,16 @@ impl AppConfig {
             },
             thermal: ThermalConfig {
                 refresh_hz: 2,
-                high_temp_celsius: 80.0,
-                hysteresis_celsius: 5.0,
+                cpu_warn_c: 80.0,
+                cpu_crit_c: 95.0,
+                gpu_warn_c: 75.0,
+                gpu_crit_c: 88.0,
+                hysteresis_c: 5.0,
                 sustain_secs: 10,
                 cooldown_secs: 60,
-                recovery_enabled: true,
-                fan_zero_rpm_guard_celsius: 55.0,
+                fan_zero_rpm_guard_temp_c: 55.0,
                 fan_zero_rpm_cycles: 3,
+                notify_recovery: true,
             },
             profiles,
         }
@@ -190,36 +243,55 @@ impl AppConfig {
         if self.thermal.refresh_hz == 0 {
             return Err(ConfigError::InvalidRefreshHz(0));
         }
-        if !self.thermal.high_temp_celsius.is_finite() || self.thermal.high_temp_celsius <= 0.0 {
+
+        let thermal = &self.thermal;
+        for (name, value) in [
+            ("cpu_warn_c", thermal.cpu_warn_c),
+            ("cpu_crit_c", thermal.cpu_crit_c),
+            ("gpu_warn_c", thermal.gpu_warn_c),
+            ("gpu_crit_c", thermal.gpu_crit_c),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(ConfigError::InvalidValue(format!(
+                    "thermal.{name} deve ser finito e maior que zero"
+                )));
+            }
+        }
+        if thermal.cpu_crit_c <= thermal.cpu_warn_c {
             return Err(ConfigError::InvalidValue(
-                "thermal.high_temp_celsius deve ser finito e maior que zero".to_string(),
+                "thermal.cpu_crit_c deve ser maior que cpu_warn_c".to_string(),
             ));
         }
-        if !self.thermal.hysteresis_celsius.is_finite() || self.thermal.hysteresis_celsius < 0.0 {
+        if thermal.gpu_crit_c <= thermal.gpu_warn_c {
             return Err(ConfigError::InvalidValue(
-                "thermal.hysteresis_celsius deve ser finito e não negativo".to_string(),
+                "thermal.gpu_crit_c deve ser maior que gpu_warn_c".to_string(),
             ));
         }
-        if !self.thermal.fan_zero_rpm_guard_celsius.is_finite() {
+        if !thermal.hysteresis_c.is_finite() || thermal.hysteresis_c < 0.0 {
             return Err(ConfigError::InvalidValue(
-                "thermal.fan_zero_rpm_guard_celsius deve ser finito".to_string(),
+                "thermal.hysteresis_c deve ser finito e não negativo".to_string(),
             ));
         }
-        if self.thermal.fan_zero_rpm_cycles == 0 {
+        if !thermal.fan_zero_rpm_guard_temp_c.is_finite() {
+            return Err(ConfigError::InvalidValue(
+                "thermal.fan_zero_rpm_guard_temp_c deve ser finito".to_string(),
+            ));
+        }
+        if thermal.fan_zero_rpm_cycles == 0 {
             return Err(ConfigError::InvalidValue(
                 "thermal.fan_zero_rpm_cycles deve ser maior que zero".to_string(),
             ));
         }
 
         for (name, profile) in &self.profiles {
-            for monitor in &profile.monitors {
-                if monitor.refresh_hz == 0 {
+            for display in &profile.displays {
+                if display.refresh_hz == 0 {
                     return Err(ConfigError::InvalidRefreshHz(0));
                 }
-                if monitor.width == 0 || monitor.height == 0 {
+                if display.width == 0 || display.height == 0 {
                     return Err(ConfigError::InvalidValue(format!(
-                        "monitor '{}' do perfil '{name}' tem dimensão zero",
-                        monitor.name
+                        "display '{}' do perfil '{name}' tem dimensão zero",
+                        display.name
                     )));
                 }
             }
