@@ -5,7 +5,7 @@ use pc_guard_ipc::{
     read_ndjson, serve_connection, write_ndjson, write_raw_line, FnHandler, IpcClient, IpcError,
 };
 use serde_json::json;
-use tokio::io::BufReader;
+use tokio::io::{AsyncWriteExt, BufReader};
 
 fn handler() -> FnHandler<
     impl Fn(IpcRequest) -> std::future::Ready<IpcResponse> + Send + Sync + 'static,
@@ -171,6 +171,83 @@ async fn client_rejects_response_with_mismatched_id() {
         other => panic!("erro inesperado: {other:?}"),
     }
 
+    // Após um IdMismatch a conexão está dessincronizada: a próxima chamada
+    // deve falhar imediatamente sem consumir outra resposta do stream.
+    let second = tokio::time::timeout(
+        Duration::from_secs(5),
+        client.request(IpcRequest::new("segunda", IpcCommand::GetStatus)),
+    )
+    .await
+    .expect("timeout");
+    assert!(
+        matches!(second, Err(IpcError::Protocol(_))),
+        "segunda chamada deveria falhar com Protocol: {second:?}"
+    );
+
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn invalid_utf8_returns_structured_error_and_keeps_connection_alive() {
+    let (client_io, server_io) = tokio::io::duplex(16384);
+    let server = tokio::spawn(async move { serve_connection(server_io, handler()).await });
+
+    let (read_half, mut write_half) = tokio::io::split(client_io);
+    let mut reader = BufReader::new(read_half);
+
+    let mut raw = Vec::new();
+    raw.extend_from_slice(
+        br#"{"version":1,"id":"1","command":{"type":"send_test_alert","message":""#,
+    );
+    raw.extend_from_slice(&[0xFF, 0xFE]);
+    raw.extend_from_slice(br#""}}"#);
+    raw.push(b'\n');
+    write_half.write_all(&raw).await.expect("escrever UTF-8 inválido");
+    write_half.flush().await.expect("flush");
+
+    let error_response: IpcResponse = tokio::time::timeout(
+        Duration::from_secs(5),
+        read_ndjson::<_, IpcResponse>(&mut reader),
+    )
+    .await
+    .expect("timeout")
+    .expect("leitura")
+    .expect("servidor deve responder erro estruturado");
+    assert!(!error_response.ok);
+    assert_eq!(error_response.version, 1);
+    assert_eq!(error_response.id, "");
+    assert!(error_response.payload.is_none());
+    assert!(
+        error_response
+            .error
+            .as_deref()
+            .is_some_and(|err| err.contains("UTF-8")),
+        "erro inesperado: {:?}",
+        error_response.error
+    );
+
+    let valid = IpcRequest::new("depois-do-erro", IpcCommand::GetStatus);
+    write_ndjson(&mut write_half, &valid)
+        .await
+        .expect("escrever request válido");
+    let ok_response: IpcResponse = tokio::time::timeout(
+        Duration::from_secs(5),
+        read_ndjson::<_, IpcResponse>(&mut reader),
+    )
+    .await
+    .expect("timeout")
+    .expect("leitura")
+    .expect("servidor deve continuar atendendo");
+    assert!(ok_response.ok);
+    assert_eq!(ok_response.id, "depois-do-erro");
+    assert_eq!(ok_response.payload, Some(json!({"status": "ok"})));
+
+    drop(write_half);
+    drop(reader);
+    let server_result = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("timeout servidor")
+        .expect("join");
+    assert!(server_result.is_ok());
 }

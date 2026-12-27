@@ -162,12 +162,48 @@ fn pipe_sddl_deduplicates_system_current_sid_and_rejects_invalid_or_public_sids(
     assert_eq!(system_only.matches(";;;SY)").count(), 1, "{system_only}");
     assert_eq!(system_only.matches(";;;BA)").count(), 1, "{system_only}");
 
-    for bad in ["WD", "AN", "S-1-1-0", "S-1-5-7", "S-1-5-abc", "not-a-sid"] {
+    for bad in [
+        "WD",
+        "AN",
+        "S-1-1-0",
+        "S-1-5-7",
+        "S-1-5-11",
+        "S-1-5-32-545",
+        "S-1-5-32-544",
+        "S-1-5-18",
+        "S-1-5-abc",
+        "S-1-5-21-1-2-3",
+        "S-1-5-21-1-2-3-4-5",
+        "S-1-5-21-1-2-3-abc",
+        "not-a-sid",
+    ] {
         assert!(
             pipe_sddl(Some(bad)).is_err(),
-            "SID inválido/proibido deveria ser rejeitado: {bad}"
+            "SID inválido/grupo/amplo deveria ser rejeitado como allowed_user_sid: {bad}"
         );
     }
+
+    let valid_user = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+    let individual = pipe_sddl(Some(valid_user)).expect("SID individual deve ser aceito");
+    assert!(individual.contains(&format!(";;;{valid_user})")), "{individual}");
+
+    let current_individual = pipe_sddl_for_sids(valid_user, None)
+        .expect("current_sid individual deve ser aceito quando allowed_user_sid é None");
+    assert!(current_individual.contains(&format!(";;;{valid_user})")), "{current_individual}");
+    assert_eq!(current_individual.matches(";;;SY)").count(), 1);
+
+    assert!(
+        pipe_sddl_for_sids("S-1-5-18", None).is_ok(),
+        "current_sid LocalSystem deve ser aceito com allowed_user_sid None"
+    );
+    assert!(
+        pipe_sddl_for_sids("S-1-5-11", None).is_err(),
+        "current_sid de grupo amplo deve ser rejeitado"
+    );
+    assert!(
+        pipe_sddl_for_sids("S-1-5-32-545", None).is_err(),
+        "current_sid de grupo Users deve ser rejeitado"
+    );
 
     let pipe_name = unique_pipe_name();
     assert!(

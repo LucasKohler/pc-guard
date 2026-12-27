@@ -57,7 +57,24 @@ where
     let (read_half, mut writer): (ReadHalf<S>, WriteHalf<S>) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
 
-    while let Some(line) = read_raw_line(&mut reader).await? {
+    loop {
+        let line = match read_raw_line(&mut reader).await {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
+            Err(IpcError::InvalidUtf8(msg)) => {
+                let response = IpcResponse {
+                    version: IPC_VERSION,
+                    id: String::new(),
+                    ok: false,
+                    payload: None,
+                    error: Some(format!("UTF-8 inválido na requisição: {msg}")),
+                };
+                write_ndjson(&mut writer, &response).await?;
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+
         if line.trim().is_empty() {
             continue;
         }

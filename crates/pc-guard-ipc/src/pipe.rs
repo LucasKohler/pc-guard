@@ -11,8 +11,6 @@ pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\pc-guard";
 
 const SID_SYSTEM: &str = "S-1-5-18";
 const SID_ADMINISTRATORS: &str = "S-1-5-32-544";
-const SID_EVERYONE: &str = "S-1-1-0";
-const SID_ANONYMOUS: &str = "S-1-5-7";
 
 pub struct NamedPipeListener {
     name: String,
@@ -78,8 +76,8 @@ pub fn current_user_pipe_sddl() -> Result<String, IpcError> {
 
 pub fn pipe_sddl(allowed_user_sid: Option<&str>) -> Result<String, IpcError> {
     let authorized = match allowed_user_sid {
-        Some(sid) => validate_sid(sid)?,
-        None => validate_sid(&current_user_sid_string()?)?,
+        Some(sid) => validate_individual_sid(sid)?,
+        None => validate_current_sid(&current_user_sid_string()?)?,
     };
     Ok(build_pipe_sddl(&authorized))
 }
@@ -88,35 +86,40 @@ pub fn pipe_sddl_for_sids(
     current_sid: &str,
     allowed_user_sid: Option<&str>,
 ) -> Result<String, IpcError> {
-    let current = validate_sid(current_sid)?;
+    let current = validate_current_sid(current_sid)?;
     let authorized = match allowed_user_sid {
-        Some(sid) => validate_sid(sid)?,
+        Some(sid) => validate_individual_sid(sid)?,
         None => current,
     };
     Ok(build_pipe_sddl(&authorized))
 }
 
-fn validate_sid(sid: &str) -> Result<String, IpcError> {
-    let invalid = || IpcError::Protocol(format!("SID inválido: {sid}"));
-    if sid != sid.trim() || !sid.starts_with("S-1-") {
+fn validate_individual_sid(sid: &str) -> Result<String, IpcError> {
+    let invalid = || IpcError::Protocol(format!("SID de usuário individual inválido: {sid}"));
+    if sid != sid.trim() {
         return Err(invalid());
     }
     let parts: Vec<&str> = sid.split('-').collect();
-    if parts.len() < 4
+    if parts.len() != 8
         || parts[0] != "S"
         || parts[1] != "1"
-        || parts[2..]
+        || parts[2] != "5"
+        || parts[3] != "21"
+        || parts[4..]
             .iter()
             .any(|part| part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()))
     {
         return Err(invalid());
     }
-    if sid.eq_ignore_ascii_case(SID_EVERYONE) || sid.eq_ignore_ascii_case(SID_ANONYMOUS) {
-        return Err(IpcError::Protocol(format!(
-            "SID amplo não permitido na ACL do pipe: {sid}"
-        )));
-    }
     Ok(sid.to_string())
+}
+
+fn validate_current_sid(sid: &str) -> Result<String, IpcError> {
+    if sid.eq_ignore_ascii_case(SID_SYSTEM) {
+        Ok(sid.to_string())
+    } else {
+        validate_individual_sid(sid)
+    }
 }
 
 fn build_pipe_sddl(authorized_sid: &str) -> String {
