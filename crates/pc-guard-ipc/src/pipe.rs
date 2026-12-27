@@ -116,9 +116,9 @@ fn validate_individual_sid(sid: &str) -> Result<String, IpcError> {
         return Err(invalid());
     }
     // RIDs abaixo de 1000 são reservados para contas/grupos bem conhecidos
-    // (ex.: Domain Users 513), mesmo dentro do domínio S-1-5-21.
+    // (ex.: Domain Users 513), exceto o Administrador interno (RID 500).
     let rid = parts[7].parse::<u32>().map_err(|_| invalid())?;
-    if rid < 1000 {
+    if rid < 1000 && rid != 500 {
         return Err(invalid());
     }
     Ok(sid.to_string())

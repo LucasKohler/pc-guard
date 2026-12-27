@@ -221,6 +221,11 @@ fn pipe_sddl_deduplicates_system_current_sid_and_rejects_invalid_or_public_sids(
 
 #[test]
 fn pipe_sddl_rejects_domain_users_group_sid_in_both_layers() {
+    let builtin_admin = "S-1-5-21-1000-2000-3000-500";
+    let admin_sddl = pipe_sddl_for_sids(builtin_admin, None)
+        .expect("Administrador interno (RID 500) deve ser aceito como current_sid");
+    assert!(admin_sddl.contains(&format!(";;;{builtin_admin})")), "{admin_sddl}");
+
     let domain_users = "S-1-5-21-1000-2000-3000-513";
 
     assert!(
