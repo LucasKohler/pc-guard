@@ -76,7 +76,11 @@ pub fn current_user_pipe_sddl() -> Result<String, IpcError> {
 
 pub fn pipe_sddl(allowed_user_sid: Option<&str>) -> Result<String, IpcError> {
     let authorized = match allowed_user_sid {
-        Some(sid) => validate_individual_sid(sid)?,
+        Some(sid) => {
+            let sid = validate_individual_sid(sid)?;
+            validate_user_account_sid(&sid)?;
+            sid
+        }
         None => validate_current_sid(&current_user_sid_string()?)?,
     };
     Ok(build_pipe_sddl(&authorized))
@@ -111,6 +115,12 @@ fn validate_individual_sid(sid: &str) -> Result<String, IpcError> {
     {
         return Err(invalid());
     }
+    // RIDs abaixo de 1000 são reservados para contas/grupos bem conhecidos
+    // (ex.: Domain Users 513), mesmo dentro do domínio S-1-5-21.
+    let rid = parts[7].parse::<u32>().map_err(|_| invalid())?;
+    if rid < 1000 {
+        return Err(invalid());
+    }
     Ok(sid.to_string())
 }
 
@@ -119,6 +129,83 @@ fn validate_current_sid(sid: &str) -> Result<String, IpcError> {
         Ok(sid.to_string())
     } else {
         validate_individual_sid(sid)
+    }
+}
+
+fn validate_user_account_sid(sid: &str) -> Result<(), IpcError> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
+    use windows::Win32::Security::{LookupAccountSidW, PSID, SID_NAME_USE};
+
+    struct SidGuard(PSID);
+    impl Drop for SidGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let raw = self.0;
+                let _ = LocalFree(HLOCAL(raw.0));
+            }
+        }
+    }
+
+    let wide: Vec<u16> = sid.encode_utf16().chain(std::iter::once(0)).collect();
+
+    unsafe {
+        let mut sid_ptr = PSID::default();
+        ConvertStringSidToSidW(PCWSTR(wide.as_ptr()), &mut sid_ptr)
+            .map_err(|err| IpcError::Protocol(format!("SID inválido '{sid}': {err}")))?;
+        let _guard = SidGuard(sid_ptr);
+
+        let mut name_len = 0u32;
+        let mut domain_len = 0u32;
+        let mut sid_type = SID_NAME_USE::default();
+
+        let _ = LookupAccountSidW(
+            PCWSTR::null(),
+            sid_ptr,
+            PWSTR::null(),
+            &mut name_len,
+            PWSTR::null(),
+            &mut domain_len,
+            &mut sid_type,
+        );
+
+        if name_len == 0 {
+            return Err(IpcError::Protocol(format!(
+                "SID '{sid}' não resolve para uma conta existente"
+            )));
+        }
+        if domain_len == 0 {
+            domain_len = 1;
+        }
+
+        let mut name = vec![0u16; name_len as usize];
+        let mut domain = vec![0u16; domain_len as usize];
+
+        LookupAccountSidW(
+            PCWSTR::null(),
+            sid_ptr,
+            PWSTR(name.as_mut_ptr()),
+            &mut name_len,
+            PWSTR(domain.as_mut_ptr()),
+            &mut domain_len,
+            &mut sid_type,
+        )
+        .map_err(|err| {
+            IpcError::Protocol(format!(
+                "SID '{sid}' não resolve para uma conta existente: {err}"
+            ))
+        })?;
+
+        // SID_NAME_USE::SidTypeUser == 1.
+        const SID_TYPE_USER: i32 = 1;
+        if sid_type.0 == SID_TYPE_USER {
+            Ok(())
+        } else {
+            Err(IpcError::Protocol(format!(
+                "SID '{sid}' não pertence a uma conta de usuário"
+            )))
+        }
     }
 }
 

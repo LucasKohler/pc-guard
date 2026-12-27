@@ -146,6 +146,12 @@ impl ThermalEngine {
 
         let required_cycles = self.config.fan_zero_rpm_cycles.max(1);
         let guard_temp_c = self.config.fan_zero_rpm_guard_temp_c;
+
+        // Fan ausente na amostra interrompe a sequência de ciclos consecutivos.
+        let present_ids: Vec<&str> = sample.fans.iter().map(|fan| fan.id.as_str()).collect();
+        self.fan_trackers
+            .retain(|id, _| present_ids.iter().any(|present| *present == id.as_str()));
+
         let mut fans = Vec::with_capacity(sample.fans.len());
 
         for fan in &sample.fans {

@@ -241,7 +241,7 @@ fn fan_zero_rpm_guard_uses_component_temperature() {
 }
 
 #[test]
-fn fan_zero_rpm_counter_is_preserved_by_id_across_reordering_and_omission() {
+fn fan_zero_rpm_counter_is_preserved_by_id_across_reordering() {
     let mut engine = ThermalEngine::new(config());
 
     let r0 = engine.evaluate(&sample(
@@ -256,7 +256,7 @@ fn fan_zero_rpm_counter_is_preserved_by_id_across_reordering_and_omission() {
     assert_eq!(find_fan(&r0, "cpu-a").consecutive_cycles, 1);
     assert_eq!(find_fan(&r0, "gpu-b").consecutive_cycles, 1);
 
-    // gpu-b muda de posição, cpu-a é omitida e uma fan nova aparece:
+    // gpu-b muda de posição e uma fan nova aparece:
     // o contador da fan nova começa em 1 e não herda o da cpu-a.
     let r1 = engine.evaluate(&sample(
         1,
@@ -265,32 +265,39 @@ fn fan_zero_rpm_counter_is_preserved_by_id_across_reordering_and_omission() {
         vec![
             fan("nova", FanComponent::System, 0),
             fan("gpu-b", FanComponent::Gpu, 0),
+            fan("cpu-a", FanComponent::Cpu, 0),
         ],
     ));
     assert_eq!(find_fan(&r1, "nova").consecutive_cycles, 1);
     assert!(!find_fan(&r1, "nova").zero_rpm);
     assert_eq!(find_fan(&r1, "gpu-b").consecutive_cycles, 2);
     assert!(!find_fan(&r1, "gpu-b").alert);
+    assert_eq!(find_fan(&r1, "cpu-a").consecutive_cycles, 2);
+    assert!(!find_fan(&r1, "cpu-a").alert);
 
-    // cpu-a volta em ordem trocada mantendo o contador preservado em 2;
-    // gpu-b chega a 3 e dispara alerta.
+    // Reordenação mantém os contadores por id; cpu-a e gpu-b chegam a 3 e alertam.
     let r2 = engine.evaluate(&sample(
         2,
         Some(60.0),
         Some(60.0),
         vec![
             fan("gpu-b", FanComponent::Gpu, 0),
+            fan("nova", FanComponent::System, 0),
             fan("cpu-a", FanComponent::Cpu, 0),
         ],
     ));
     let cpu_a = find_fan(&r2, "cpu-a");
-    assert_eq!(cpu_a.consecutive_cycles, 2);
-    assert!(!cpu_a.zero_rpm);
-    assert!(!cpu_a.alert);
+    assert_eq!(cpu_a.consecutive_cycles, 3);
+    assert!(cpu_a.zero_rpm);
+    assert!(cpu_a.alert);
     let gpu_b = find_fan(&r2, "gpu-b");
     assert_eq!(gpu_b.consecutive_cycles, 3);
     assert!(gpu_b.zero_rpm);
     assert!(gpu_b.alert);
+    let nova = find_fan(&r2, "nova");
+    assert_eq!(nova.consecutive_cycles, 2);
+    assert!(!nova.zero_rpm);
+    assert!(!nova.alert);
 
     let r3 = engine.evaluate(&sample(
         3,
@@ -299,16 +306,57 @@ fn fan_zero_rpm_counter_is_preserved_by_id_across_reordering_and_omission() {
         vec![
             fan("cpu-a", FanComponent::Cpu, 0),
             fan("gpu-b", FanComponent::Gpu, 0),
+            fan("nova", FanComponent::System, 0),
         ],
     ));
+    let nova = find_fan(&r3, "nova");
+    assert_eq!(nova.consecutive_cycles, 3);
+    assert!(nova.zero_rpm);
+    assert!(nova.alert);
     let cpu_a = find_fan(&r3, "cpu-a");
-    assert_eq!(cpu_a.consecutive_cycles, 3);
+    assert_eq!(cpu_a.consecutive_cycles, 4);
     assert!(cpu_a.zero_rpm);
-    assert!(cpu_a.alert);
-    let gpu_b = find_fan(&r3, "gpu-b");
-    assert_eq!(gpu_b.consecutive_cycles, 4);
-    assert!(gpu_b.zero_rpm);
-    assert!(!gpu_b.alert, "alerta só na detecção inicial");
+    assert!(!cpu_a.alert, "alerta só na detecção inicial");
+}
+
+#[test]
+fn fan_zero_rpm_sequence_resets_when_fan_is_absent_from_sample() {
+    let mut engine = ThermalEngine::new(config());
+
+    let stopped = vec![fan("fan-a", FanComponent::Cpu, 0)];
+
+    let first = engine.evaluate(&sample(0, Some(60.0), Some(60.0), stopped.clone()));
+    assert_eq!(find_fan(&first, "fan-a").consecutive_cycles, 1);
+    assert!(!find_fan(&first, "fan-a").zero_rpm);
+    assert!(!find_fan(&first, "fan-a").alert);
+
+    let second = engine.evaluate(&sample(1, Some(60.0), Some(60.0), stopped.clone()));
+    assert_eq!(find_fan(&second, "fan-a").consecutive_cycles, 2);
+    assert!(!find_fan(&second, "fan-a").zero_rpm);
+    assert!(!find_fan(&second, "fan-a").alert);
+
+    // Ausência da fan interrompe a sequência de ciclos consecutivos.
+    let absent = engine.evaluate(&sample(
+        2,
+        Some(60.0),
+        Some(60.0),
+        vec![fan("outra", FanComponent::Gpu, 1500)],
+    ));
+    assert!(absent.fans.iter().all(|fan| fan.id != "fan-a"));
+
+    // No primeiro ciclo do novo episódio, o contador recomeça em 1 e não alerta.
+    let reappeared = engine.evaluate(&sample(3, Some(60.0), Some(60.0), stopped.clone()));
+    let fan_a = find_fan(&reappeared, "fan-a");
+    assert_eq!(fan_a.consecutive_cycles, 1);
+    assert!(!fan_a.zero_rpm);
+    assert!(!fan_a.alert, "não deve disparar alerta herdando os 2 ciclos antigos");
+
+    engine.evaluate(&sample(4, Some(60.0), Some(60.0), stopped.clone()));
+    let third = engine.evaluate(&sample(5, Some(60.0), Some(60.0), stopped));
+    let fan_a = find_fan(&third, "fan-a");
+    assert_eq!(fan_a.consecutive_cycles, 3);
+    assert!(fan_a.zero_rpm);
+    assert!(fan_a.alert, "deve exigir 3 ciclos consecutivos novamente");
 }
 
 #[test]

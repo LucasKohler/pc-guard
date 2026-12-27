@@ -28,6 +28,15 @@ fn unique_pipe_name() -> String {
     )
 }
 
+fn current_user_sid_from_sddl() -> String {
+    let sddl = current_user_pipe_sddl().expect("gerar SDDL do usuário atual");
+    sddl.split("(A;;GA;;;")
+        .filter_map(|part| part.strip_suffix(')'))
+        .find(|principal| principal.starts_with("S-1-5-"))
+        .expect("SDDL sem SID individual do usuário atual")
+        .to_string()
+}
+
 #[tokio::test]
 async fn named_pipe_roundtrip_and_malformed_keep_server_alive() {
     let pipe_name = unique_pipe_name();
@@ -148,8 +157,9 @@ fn pipe_sddl_with_explicit_user_sid_while_service_is_system_does_not_duplicate_s
     assert!(!sddl.contains(";;;WD)"), "não deve incluir Everyone: {sddl}");
     assert!(!sddl.contains(";;;AN)"), "não deve incluir Anonymous: {sddl}");
 
-    let direct = pipe_sddl(Some(user_sid)).expect("pipe_sddl com usuário explícito");
-    assert!(direct.contains(&format!(";;;{user_sid})")), "{direct}");
+    let current_sid = current_user_sid_from_sddl();
+    let direct = pipe_sddl(Some(&current_sid)).expect("pipe_sddl com usuário explícito");
+    assert!(direct.contains(&format!(";;;{current_sid})")), "{direct}");
     assert_eq!(direct.matches(";;;SY)").count(), 1, "{direct}");
     assert!(!direct.contains(";;;WD)"));
     assert!(!direct.contains(";;;AN)"));
@@ -184,9 +194,6 @@ fn pipe_sddl_deduplicates_system_current_sid_and_rejects_invalid_or_public_sids(
     }
 
     let valid_user = "S-1-5-21-1111111111-2222222222-3333333333-1001";
-    let individual = pipe_sddl(Some(valid_user)).expect("SID individual deve ser aceito");
-    assert!(individual.contains(&format!(";;;{valid_user})")), "{individual}");
-
     let current_individual = pipe_sddl_for_sids(valid_user, None)
         .expect("current_sid individual deve ser aceito quando allowed_user_sid é None");
     assert!(current_individual.contains(&format!(";;;{valid_user})")), "{current_individual}");
@@ -209,5 +216,40 @@ fn pipe_sddl_deduplicates_system_current_sid_and_rejects_invalid_or_public_sids(
     assert!(
         NamedPipeListener::bind_with_allowed_user(&pipe_name, Some("WD")).is_err(),
         "listener deve validar o SID autorizado"
+    );
+}
+
+#[test]
+fn pipe_sddl_rejects_domain_users_group_sid_in_both_layers() {
+    let domain_users = "S-1-5-21-1000-2000-3000-513";
+
+    assert!(
+        pipe_sddl_for_sids("S-1-5-18", Some(domain_users)).is_err(),
+        "pipe_sddl_for_sids deve rejeitar RID de grupo bem conhecido (Domain Users 513)"
+    );
+    assert!(
+        pipe_sddl_for_sids(domain_users, None).is_err(),
+        "current_sid com RID de grupo também deve ser rejeitado"
+    );
+    assert!(
+        pipe_sddl(Some(domain_users)).is_err(),
+        "pipe_sddl deve rejeitar Domain Users pelo RID antes do lookup Win32"
+    );
+}
+
+#[test]
+fn pipe_sddl_runtime_accepts_current_user_and_rejects_nonexistent_sid() {
+    let current_sid = current_user_sid_from_sddl();
+    let sddl = pipe_sddl(Some(&current_sid)).expect("SID do usuário atual deve ser aceito");
+    assert!(
+        sddl.contains(&format!(";;;{current_sid})")),
+        "SDDL sem SID do usuário atual: {sddl}"
+    );
+    assert!(sddl.starts_with("D:P"), "sddl inesperado: {sddl}");
+    assert_eq!(sddl.matches("(A;;").count(), 3, "{sddl}");
+
+    assert!(
+        pipe_sddl(Some("S-1-5-21-1-2-3-1001")).is_err(),
+        "SID existente no formato mas sem conta deve ser rejeitado pelo lookup Win32"
     );
 }
