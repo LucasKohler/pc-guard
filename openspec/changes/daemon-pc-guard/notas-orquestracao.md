@@ -1,22 +1,22 @@
 # Notas de orquestração: daemon-pc-guard
 Sessão 2 | agy (gemini-4-neon, medium) | 2026-12-27 | ADE: Orca (run_789306ca77b8) | branch: LucasKohler/daemon-pc-guard
-Próxima tarefa: Apos merge do PR #1 na dev: atualizar PR #2 com origin/dev, rodar merge_seguro no PR #2 e abrir Sessao 3 para Onda 3
+Próxima tarefa: Lancar 4 primeiros workers da Onda 3 em paralelo (3.1, 3.2, 3.3, 3.4) a partir de origin/dev
 
 ## Decisões (com o porquê)
 - Orquestrador=agy, Worker=pi, Revisor=codex; Run run_789306ca77b8 com 9 tarefas (1.1..4.1).
-- Repo tornou-se publico e GitHub Actions voltou a rodar.
-- PR #1 (1.1, commit f61e276): adicionada guarda hashFiles('Cargo.toml') != '' em validar.yml; CI VERDE (15s); revisao R3 Codex ctx_e76350d291c5 limpa (0 achados) comentada. merge_seguro recusou por caminho protegido .github/workflows/validar.yml [Lucas] + dev vermelha no workflow antigo aa456a8.
-- PR #2 (2.1, commit 2424559): revisao R5 Codex ctx_8debfcbd206d limpa (0 achados); pc-guard-core declarado em Dependencias novas do proposal.md. Aguarda merge do PR #1 na dev para trazer origin/dev, rodar CI em windows-latest e fazer merge_seguro.
+- Repo publico, GitHub Actions ativo. 1.1 (PR #1, f61e276, merge 3550fe78) e 2.1 (PR #2, 7f49eed, merge_seguro 89c99e32) concluidas na dev com CI verde, revisoes Codex limpas (0 achados) e worktrees filhos removidos.
+- pc-guard-core declarado em Dependencias novas do proposal.md (liberado pelo Lucas). Na Onda 3, se algum crate declarar dependencia interna em pc-guard-ipc, observar que o merge_seguro pode cobrar na linha Dependencias novas (declarar se necessario ou conferir no proposal).
+- Lote 2 fechado (7 resultados de worker tratados); passando plantao para Sessao 3 lancar Onda 3 (3.1..3.6) em paralelo (ate 4 workers por vez a partir de origin/dev).
 
 ## Preferências e correções do Lucas
-- Lucas autorizou tornar o repo publico, liberou pc-guard-core e pediu merge via merge_seguro e seguir para Onda 3.
+- Lucas autorizou repo publico, liberou pc-guard-core e quer merges via merge_seguro seguindo ate a Onda 3/4. Modo autonomo ativo ate 28/12 08:17.
 
 ## Tentativas rejeitadas (tarefa: motivo)
-- 1.1 R1: 87d938c; 1.1 CI guard: f61e276 (R3 limpa, CI verde); 2.1 R1..R5: 2424559 (R5 limpa, 44 testes ok).
+- 1.1: R1 (87d938c), CI guard (f61e276, R3 limpa); 2.1: R1..R5 (2424559, R5 limpa, 44 testes ok).
 
 ## Pendências e dúvidas abertas
-- LIMITE enviado a fabrica: falta merge do PR #1 (https://github.com/LucasKohler/pc-guard/pull/1, CI verde, R3 limpa) na dev para destravar CI da dev (que so fica verde com esse PR).
-- Assim que PR #1 entrar na dev e a dev ficar verde: marcar [x] em 1.1, remover daemon-pc-guard-1-1, trazer origin/dev no PR #2, esperar CI windows-latest verde, merge_seguro no PR #2, marcar [x] em 2.1, remover daemon-pc-guard-2-1 e abrir Sessao 3 para Onda 3 (3.1..3.6).
+- Lancar Onda 3 em paralelo a partir de origin/dev (ate 4 workers por vez): 3.1 (task_b261158a1519, pc-guard-notify), 3.2 (task_1cb7baaf84b4, pc-guard-power), 3.3 (task_66e4d9bb1064, pc-guard-telemetry), 3.4 (task_972483514c3f, pc-guard-profiles), 3.5 (task_6b6a9f3cad11, pc-guard-cli), 3.6 (task_41e9fea981d8, pc-guard-tray).
+- Apos Onda 3 toda na dev: lancar Onda 4 (4.1 task_13b917022901, pc-guard-service + README.md).
 
 ## Workers em andamento (dispatch: tarefa)
-- Nenhum rodando. Worktrees abertos: daemon-pc-guard-1-1 (PR #1 CI verde, pronto para merge) e daemon-pc-guard-2-1 (PR #2 pronto para receber dev).
+- Nenhum rodando. Todos os worktrees filhos das Ondas 1 e 2 foram removidos.

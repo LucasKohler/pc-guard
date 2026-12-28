@@ -2,7 +2,7 @@
 
 ## Onda 1
 
-- [ ] 1.1 [worker] Ajustar workflow de CI para executar `cargo test` em `windows-latest` e cobrir o workspace Rust (`Cargo.toml`, `Cargo.lock`, `crates/`). *(Fatia de CI: o merge na `dev` é do Lucas.)*
+- [x] 1.1 [worker] Ajustar workflow de CI para executar `cargo test` em `windows-latest` e cobrir o workspace Rust (`Cargo.toml`, `Cargo.lock`, `crates/`). *(Fatia de CI: o merge na `dev` é do Lucas.)*
   - ALVOS: `.github/workflows/validar.yml`
   - DEPENDE DE: nada
   - VALIDADOR: `cargo test`
@@ -11,7 +11,7 @@
 
 ## Onda 2
 
-- [ ] 2.1 [worker] Criar workspace Cargo raiz (`members = ["crates/*"]` e todas as `[workspace.dependencies]` do proposal), biblioteca de domínio `pc-guard-core` (config TOML com perfis iniciais `trabalho`/`dev-pessoal`/`jogo`/`parsec`, persistência atômica de estado, motor de alertas térmicos/fans com histerese/cooldown, deduplicação de eventos de energia, protocolo IPC e traits de porta) e crate `pc-guard-ipc` (servidor/cliente Windows Named Pipe `\\.\pipe\pc-guard` com ACL local e transporte em memória para testes).
+- [x] 2.1 [worker] Criar workspace Cargo raiz (`members = ["crates/*"]` e todas as `[workspace.dependencies]` do proposal), biblioteca de domínio `pc-guard-core` (config TOML com perfis iniciais `trabalho`/`dev-pessoal`/`jogo`/`parsec`, persistência atômica de estado, motor de alertas térmicos/fans com histerese/cooldown, deduplicação de eventos de energia, protocolo IPC e traits de porta) e crate `pc-guard-ipc` (servidor/cliente Windows Named Pipe `\\.\pipe\pc-guard` com ACL local e transporte em memória para testes).
   - ALVOS: `Cargo.toml`, `crates/pc-guard-core/**`, `crates/pc-guard-ipc/**`
   - DEPENDE DE: 1.1
   - VALIDADOR: `cargo test`
