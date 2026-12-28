@@ -1,0 +1,114 @@
+{
+  "id": 0,
+  "Text": "Sensor",
+  "Children": [
+    {
+      "id": 1,
+      "Text": "PC",
+      "Children": [
+        {
+          "id": 2,
+          "Text": "AMD Ryzen 7 7800X3D",
+          "ImageURL": "images/cpu.png",
+          "Children": [
+            {
+              "id": 3,
+              "Text": "Temperatures",
+              "Children": [
+                {
+                  "id": 4,
+                  "Text": "Core (Tctl/Tdie)",
+                  "Value": "70.5 °C",
+                  "Min": "35.0 °C",
+                  "Max": "89.0 °C",
+                  "SensorId": "/amdcpu/0/temperature/0"
+                },
+                {
+                  "id": 5,
+                  "Text": "CPU Package",
+                  "Value": "64.5 °C",
+                  "Min": "35.0 °C",
+                  "Max": "85.0 °C",
+                  "SensorId": "/amdcpu/0/temperature/2"
+                },
+                {
+                  "id": 6,
+                  "Text": "CPU Total",
+                  "Value": "42.0 °C",
+                  "Min": "20.0 °C",
+                  "Max": "60.0 °C",
+                  "SensorId": "/amdcpu/0/temperature/3"
+                }
+              ]
+            },
+            {
+              "id": 7,
+              "Text": "Fans",
+              "Children": [
+                {
+                  "id": 8,
+                  "Text": "CPU Fan",
+                  "Value": "1200 RPM",
+                  "Min": "0 RPM",
+                  "Max": "2000 RPM",
+                  "SensorId": "/lpc/nct6798d/fan/1"
+                },
+                {
+                  "id": 9,
+                  "Text": "Fan #2",
+                  "Value": "950 RPM",
+                  "Min": "0 RPM",
+                  "Max": "1800 RPM",
+                  "SensorId": "/lpc/nct6798d/fan/2"
+                }
+              ]
+            },
+            {
+              "id": 10,
+              "Text": "Powers",
+              "Children": [
+                {
+                  "id": 11,
+                  "Text": "CPU Package",
+                  "Value": "88.0 W",
+                  "Min": "20.0 W",
+                  "Max": "140.0 W",
+                  "SensorId": "/amdcpu/0/power/0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "Text": "NVIDIA GeForce RTX 4070 Ti",
+          "ImageURL": "images/nvidia.png",
+          "Children": [
+            {
+              "id": 13,
+              "Text": "Temperatures",
+              "Children": [
+                {
+                  "id": 14,
+                  "Text": "GPU Core",
+                  "Value": "58.5 °C",
+                  "Min": "30.0 °C",
+                  "Max": "75.0 °C",
+                  "SensorId": "/gpu-nvidia/0/temperature/0"
+                },
+                {
+                  "id": 15,
+                  "Text": "GPU Hot Spot",
+                  "Value": "72.0 °C",
+                  "Min": "40.0 °C",
+                  "Max": "88.0 °C",
+                  "SensorId": "/gpu-nvidia/0/temperature/1"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
