@@ -17,7 +17,7 @@ jobs:
   validar:
     # Rascunho não gasta minutos: a sessão marca o PR como pronto quando o validador local passa.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,7 +30,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           bash .github/ci/escopo.sh
-          'codigo=^(src|tests?)/'
+          'codigo=^(src|tests?|crates)/|^Cargo\.(toml|lock)$'
           'nada=^(openspec|docs|\.agents|\.claude|\.codex|\.commandcode)/|^(AGENTS|CLAUDE|README)\.md$|^opencode\.jsonc?$|^\.mcp\.json$'
       - name: Segredos
         if: steps.escopo.outputs.pulado != 'true'
@@ -56,6 +56,6 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Validador completo
-        if: steps.escopo.outputs.codigo == 'true'
+        if: steps.escopo.outputs.codigo == 'true' && hashFiles('Cargo.toml') != ''
         run: |
           cargo test
