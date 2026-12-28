@@ -20,28 +20,28 @@
 
 ## Onda 3
 
-- [ ] 3.1 [worker] Implementar crate `pc-guard-notify` para envio de alertas via Telegram Bot API (`reqwest` com `rustls-tls`), resolução segura de token/chat_id (env vars ou `secrets.toml`, nunca logando o token), fila offline persistida em `alert-queue.json` e retry com backoff exponencial.
+- [x] 3.1 [worker] Implementar crate `pc-guard-notify` para envio de alertas via Telegram Bot API (`reqwest` com `rustls-tls`), resolução segura de token/chat_id (env vars ou `secrets.toml`, nunca logando o token), fila offline persistida em `alert-queue.json` e retry com backoff exponencial.
   - ALVOS: `crates/pc-guard-notify/**`
   - DEPENDE DE: 2.1
   - VALIDADOR: `cargo test`
   - REF: `openspec/changes/daemon-pc-guard/specs/power-outage-alerts/spec.md`, `openspec/changes/daemon-pc-guard/design.md`
   - TESTES: escrever antes testes com servidor HTTP local efêmero (`tokio::net::TcpListener`) cobrindo: envio com sucesso, falha de rede/5xx mantendo alerta na fila persistida e drenando quando a API volta, HTTP 401/403 sem vazar o token nos logs e recarregamento da fila a partir do disco após reinício.
 
-- [ ] 3.2 [worker] Implementar crate `pc-guard-power` para leitura e filtragem de eventos de queda de energia e reinício inesperado (Event IDs 41 e 6008 no log `System` do Windows via `windows` crate), com parser desacoplado e deduplicação integrada ao último `EventRecordID` persistido.
+- [x] 3.2 [worker] Implementar crate `pc-guard-power` para leitura e filtragem de eventos de queda de energia e reinício inesperado (Event IDs 41 e 6008 no log `System` do Windows via `windows` crate), com parser desacoplado e deduplicação integrada ao último `EventRecordID` persistido.
   - ALVOS: `crates/pc-guard-power/**`
   - DEPENDE DE: 2.1
   - VALIDADOR: `cargo test`
   - REF: `openspec/changes/daemon-pc-guard/specs/power-outage-alerts/spec.md`, `openspec/changes/daemon-pc-guard/design.md`
   - TESTES: escrever antes testes com fixtures XML reais do Windows Event Log cobrindo: extração de eventos 41 e 6008, filtragem de eventos irrelevantes, boot normal sem novos eventos e deduplicação por `record_id <= last_processed`.
 
-- [ ] 3.3 [worker] Implementar crate `pc-guard-telemetry` para coleta de temperatura de CPU/GPU e RPM das ventoinhas usando `nvml-wrapper` (GPU NVIDIA) e LibreHardwareMonitor (cliente HTTP JSON local primário + adaptador WMI `root\LibreHardwareMonitor` configurável), com degradação graciosa quando uma fonte não responde.
+- [x] 3.3 [worker] Implementar crate `pc-guard-telemetry` para coleta de temperatura de CPU/GPU e RPM das ventoinhas usando `nvml-wrapper` (GPU NVIDIA) e LibreHardwareMonitor (cliente HTTP JSON local primário + adaptador WMI `root\LibreHardwareMonitor` configurável), com degradação graciosa quando uma fonte não responde.
   - ALVOS: `crates/pc-guard-telemetry/**`
   - DEPENDE DE: 2.1
   - VALIDADOR: `cargo test`
   - REF: `openspec/changes/daemon-pc-guard/specs/thermal-fan-sentinel/spec.md`, `openspec/changes/daemon-pc-guard/design.md`
   - TESTES: escrever antes testes com fixtures JSON do LibreHardwareMonitor e mock de NVML cobrindo: parsing de temperatura CPU, GPU e RPM de ventoinhas; degradação graciosa quando LHM está offline (mantendo NVML) ou quando NVML falha (mantendo LHM); e reporte de fonte indisponível no `TelemetrySnapshot`.
 
-- [ ] 3.4 [worker] Implementar crate `pc-guard-profiles` para aplicação segura e reversível de perfis de setup (plano de energia via `powercfg`, validação/troca de monitores e Hz via Win32 `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`, iniciar/fechar apps), capturando snapshot prévio, suportando `dry-run` e rollback automático em erro de display.
+- [x] 3.4 [worker] Implementar crate `pc-guard-profiles` para aplicação segura e reversível de perfis de setup (plano de energia via `powercfg`, validação/troca de monitores e Hz via Win32 `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`, iniciar/fechar apps), capturando snapshot prévio, suportando `dry-run` e rollback automático em erro de display.
   - ALVOS: `crates/pc-guard-profiles/**`
   - DEPENDE DE: 2.1
   - VALIDADOR: `cargo test`
