@@ -5,6 +5,10 @@ use crate::types::DisplayMode;
 pub trait PowerBackend: Send + Sync {
     fn current_plan(&self) -> anyhow::Result<Option<String>>;
     fn set_plan(&self, plan: &str) -> anyhow::Result<()>;
+
+    fn validate_plan(&self, _plan: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 pub trait DisplayBackend: Send + Sync {

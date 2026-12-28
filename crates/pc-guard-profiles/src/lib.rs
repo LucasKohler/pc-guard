@@ -8,7 +8,7 @@ pub mod windows;
 pub use backend::{DisplayBackend, PowerBackend, ProcessBackend};
 pub use error::ProfilesError;
 pub use manager::ProfileManager;
-pub use types::{DisplayMode, SnapshotDetails, CURRENT_PROFILE_LABEL};
+pub use types::{DisplayMode, SnapshotDetails, NO_ACTIVE_PROFILE};
 #[cfg(windows)]
 pub use windows::{
     WindowsDisplayBackend, WindowsPowerBackend, WindowsProcessBackend,

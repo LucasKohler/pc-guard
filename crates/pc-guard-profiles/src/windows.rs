@@ -124,14 +124,30 @@ impl WindowsPowerBackend {
             .join(", ");
         bail!("plano de energia '{plan}' não encontrado (disponíveis: {available})");
     }
+
+    fn active_plan_guid(output: &str) -> Result<String> {
+        let plans = Self::parse_plans(output);
+        let Some((guid, _)) = plans.into_iter().next() else {
+            bail!(
+                "não foi possível interpretar o plano de energia ativo: {}",
+                output.trim()
+            );
+        };
+        Ok(guid)
+    }
 }
 
 fn plan_alias_group(name: &str) -> Option<&'static str> {
     let normalized = name.trim().to_lowercase();
     match normalized.as_str() {
         "equilibrado" | "balanced" | "scheme_balanced" => Some("balanced"),
-        "alto desempenho" | "high performance" | "scheme_min" => Some("high-performance"),
-        "economia de energia" | "power saver" | "scheme_max" => Some("power-saver"),
+        "alto desempenho"
+        | "high performance"
+        | "high_performance"
+        | "scheme_min" => Some("high-performance"),
+        "economia de energia" | "power saver" | "power_saver" | "scheme_max" => {
+            Some("power-saver")
+        }
         _ => None,
     }
 }
@@ -139,24 +155,17 @@ fn plan_alias_group(name: &str) -> Option<&'static str> {
 impl PowerBackend for WindowsPowerBackend {
     fn current_plan(&self) -> Result<Option<String>> {
         let output = Self::run_powercfg(&["/getactivescheme"])?;
-        let plans = Self::parse_plans(&output);
-        let Some((guid, name)) = plans.into_iter().next() else {
-            bail!(
-                "não foi possível interpretar o plano de energia ativo: {}",
-                output.trim()
-            );
-        };
-        if name.is_empty() {
-            Ok(Some(guid))
-        } else {
-            Ok(Some(name))
-        }
+        Ok(Some(Self::active_plan_guid(&output)?))
     }
 
     fn set_plan(&self, plan: &str) -> Result<()> {
         let guid = Self::resolve_plan(plan)?;
         Self::run_powercfg(&["/setactive", &guid])?;
         Ok(())
+    }
+
+    fn validate_plan(&self, plan: &str) -> Result<()> {
+        Self::resolve_plan(plan).map(|_| ())
     }
 }
 
@@ -228,6 +237,22 @@ impl WindowsDisplayBackend {
         }
         Ok(Self::mode_from_devmode(device, &devmode))
     }
+
+    fn collect_current_modes<F>(devices: &[String], mut fetch: F) -> Result<Vec<DisplayMode>>
+    where
+        F: FnMut(&str) -> Result<Option<DisplayMode>>,
+    {
+        let mut modes = Vec::with_capacity(devices.len());
+        for device in devices {
+            match fetch(device).with_context(|| {
+                format!("falha ao consultar modo atual do display ativo '{device}'")
+            })? {
+                Some(mode) => modes.push(mode),
+                None => bail!("display ativo '{device}' não retornou modo atual"),
+            }
+        }
+        Ok(modes)
+    }
 }
 
 impl DisplayBackend for WindowsDisplayBackend {
@@ -269,18 +294,13 @@ impl DisplayBackend for WindowsDisplayBackend {
 
     fn current_modes(&self) -> Result<Vec<DisplayMode>> {
         let devices = Self::active_devices()?;
-        let mut modes = Vec::new();
-        for device in devices {
-            if let Some(mode) = Self::current_mode_of(&device)? {
-                modes.push(mode);
-            }
+        if devices.is_empty() {
+            return match Self::current_mode_of("\\\\.\\DISPLAY1")? {
+                Some(mode) => Ok(vec![mode]),
+                None => bail!("nenhum display ativo retornou modo atual"),
+            };
         }
-        if modes.is_empty() {
-            if let Some(mode) = Self::current_mode_of("\\\\.\\DISPLAY1")? {
-                modes.push(mode);
-            }
-        }
-        Ok(modes)
+        Self::collect_current_modes(&devices, Self::current_mode_of)
     }
 
     fn apply_mode(&self, mode: &DisplayMode) -> Result<()> {
@@ -399,5 +419,52 @@ impl ProfileManager {
             Arc::new(WindowsDisplayBackend::new()),
             Arc::new(WindowsProcessBackend::new()),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_modes_rejects_failing_or_missing_active_display() {
+        let devices = vec![r"\\.\DISPLAY1".to_string()];
+
+        let err = WindowsDisplayBackend::collect_current_modes(&devices, |_| Ok(None))
+            .expect_err("display ativo sem modo atual deve falhar");
+        assert!(err.to_string().contains("não retornou modo atual"));
+
+        let err = WindowsDisplayBackend::collect_current_modes(&devices, |_| {
+            Err(anyhow::anyhow!("falha simulada"))
+        })
+        .expect_err("erro ao consultar display ativo deve propagar");
+        assert!(format!("{err:#}").contains("falha simulada"));
+
+        let modes = WindowsDisplayBackend::collect_current_modes(&devices, |device| {
+            Ok(Some(DisplayMode {
+                device: device.to_string(),
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60,
+            }))
+        })
+        .unwrap();
+        assert_eq!(modes.len(), 1);
+    }
+
+    #[test]
+    fn active_plan_guid_returns_guid_instead_of_plan_name() {
+        let output = "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Equilibrado)\n";
+        assert_eq!(
+            WindowsPowerBackend::active_plan_guid(output).unwrap(),
+            "381b4222-f694-41f0-9685-ff5bb260df2e"
+        );
+    }
+
+    #[test]
+    fn plan_alias_group_accepts_underscore_aliases() {
+        assert_eq!(plan_alias_group("high_performance"), Some("high-performance"));
+        assert_eq!(plan_alias_group("power_saver"), Some("power-saver"));
+        assert_eq!(plan_alias_group("High_Performance"), Some("high-performance"));
     }
 }

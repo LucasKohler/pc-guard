@@ -17,6 +17,10 @@ pub enum ProfilesError {
     InvalidSnapshot(String),
     #[error("perfil desconhecido: {0}")]
     ProfileNotFound(String),
+    #[error("plano de energia inválido '{plan}': {reason}")]
+    InvalidPowerPlan { plan: String, reason: String },
+    #[error("executável do app '{name}' não encontrado: {path}")]
+    MissingExecutable { name: String, path: String },
     #[error("falha ao aplicar perfil: {apply}; rollback também falhou: {rollback}")]
     RollbackFailed { apply: String, rollback: String },
 }

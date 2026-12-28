@@ -14,6 +14,7 @@ struct MockPowerState {
     plan: Option<String>,
     set_calls: Vec<String>,
     fail_on: Option<String>,
+    invalid_plans: Vec<String>,
 }
 
 struct MockPower {
@@ -33,6 +34,10 @@ impl MockPower {
     fn state(&self) -> std::sync::MutexGuard<'_, MockPowerState> {
         self.inner.lock().unwrap()
     }
+
+    fn reject_plan(&self, plan: &str) {
+        self.state().invalid_plans.push(plan.to_string());
+    }
 }
 
 impl PowerBackend for MockPower {
@@ -47,6 +52,13 @@ impl PowerBackend for MockPower {
         }
         state.set_calls.push(plan.to_string());
         state.plan = Some(plan.to_string());
+        Ok(())
+    }
+
+    fn validate_plan(&self, plan: &str) -> anyhow::Result<()> {
+        if self.state().invalid_plans.iter().any(|item| item == plan) {
+            anyhow::bail!("plano desconhecido: {plan}");
+        }
         Ok(())
     }
 }
@@ -286,7 +298,7 @@ fn apply_profile_applies_all_steps_and_saves_previous_snapshot() {
     let snapshot = state
         .previous_snapshot
         .expect("snapshot prévio deve ser salvo no estado");
-    assert_eq!(snapshot.profile, "current");
+    assert_eq!(snapshot.profile, "");
     let details: SnapshotDetails = serde_json::from_value(snapshot.details.clone()).unwrap();
     assert_eq!(details.power_plan.as_deref(), Some("Equilibrado"));
     assert_eq!(
@@ -457,3 +469,152 @@ fn revert_profile_restores_previous_snapshot_and_clears_state() {
         .expect_err("sem snapshot, revert deve falhar");
     assert!(err.downcast_ref::<ProfilesError>().is_some());
 }
+
+#[test]
+fn apply_and_revert_preserve_concurrent_power_record_id_from_state_store() {
+    let profile = full_profile();
+    let fx = fixture(default_profiles(profile));
+
+    let mut external = fx.state_store.load().unwrap();
+    external.last_power_record_id = Some(99);
+    fx.state_store.save(&external).unwrap();
+
+    fx.manager.apply_profile("jogo", false).unwrap();
+    let after_apply = fx.state_store.load().unwrap();
+    assert_eq!(after_apply.last_power_record_id, Some(99));
+    assert_eq!(after_apply.active_profile.as_deref(), Some("jogo"));
+    assert!(after_apply.previous_snapshot.is_some());
+
+    let mut external = fx.state_store.load().unwrap();
+    external.last_power_record_id = Some(123);
+    fx.state_store.save(&external).unwrap();
+
+    fx.manager.revert_profile().unwrap();
+    let after_revert = fx.state_store.load().unwrap();
+    assert_eq!(after_revert.last_power_record_id, Some(123));
+    assert_eq!(after_revert.active_profile, None);
+    assert_eq!(after_revert.previous_snapshot, None);
+}
+
+#[test]
+fn revert_updates_memory_when_state_save_fails() {
+    let profile = full_profile();
+    let fx = fixture(default_profiles(profile));
+    fx.manager.apply_profile("jogo", false).unwrap();
+
+    let state_path = fx.state_store.path().to_path_buf();
+    let mut perms = std::fs::metadata(&state_path).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&state_path, perms).unwrap();
+
+    let result = fx.manager.revert_profile();
+
+    let mut perms = std::fs::metadata(&state_path).unwrap().permissions();
+    perms.set_readonly(false);
+    std::fs::set_permissions(&state_path, perms).unwrap();
+
+    let err = result.expect_err("save deve falhar com state somente leitura");
+    assert!(!err.to_string().is_empty());
+    assert_eq!(fx.power.state().plan.as_deref(), Some("Equilibrado"));
+    assert_eq!(
+        fx.display.current_sorted(),
+        vec![
+            mode(r"\\.\DISPLAY1", 1920, 1080, 60),
+            mode(r"\\.\DISPLAY2", 1280, 720, 60),
+        ]
+    );
+    assert_eq!(fx.manager.active_profile(), None);
+    assert_eq!(fx.manager.last_snapshot(), None);
+}
+
+#[test]
+fn dry_run_rejects_invalid_power_plan_without_side_effects() {
+    let profile = full_profile();
+    let fx = fixture(default_profiles(profile));
+    fx.power.reject_plan("Alto desempenho");
+
+    let err = fx
+        .manager
+        .apply_profile("jogo", true)
+        .expect_err("plano inválido deve falhar no dry-run");
+    let profiles_err = err
+        .downcast_ref::<ProfilesError>()
+        .expect("erro deve ser ProfilesError");
+    assert!(matches!(
+        profiles_err,
+        ProfilesError::InvalidPowerPlan { plan, .. } if plan == "Alto desempenho"
+    ));
+
+    assert_eq!(fx.power.state().plan.as_deref(), Some("Equilibrado"));
+    assert!(fx.power.state().set_calls.is_empty());
+    assert_eq!(
+        fx.display.current_sorted(),
+        vec![
+            mode(r"\\.\DISPLAY1", 1920, 1080, 60),
+            mode(r"\\.\DISPLAY2", 1280, 720, 60),
+        ]
+    );
+    assert!(fx.display.state().apply_calls.is_empty());
+    assert!(fx.process.state().closed.is_empty());
+    assert!(fx.process.state().launched.is_empty());
+    let state = fx.state_store.load().unwrap();
+    assert_eq!(state.active_profile, None);
+    assert_eq!(state.previous_snapshot, None);
+}
+
+#[test]
+fn dry_run_validates_explicit_executable_paths() {
+    let mut profile = full_profile();
+    profile.launch_apps[0].executable = r".\app-nao-existe-12345.exe".to_string();
+    let fx = fixture(default_profiles(profile));
+
+    let err = fx
+        .manager
+        .apply_profile("jogo", true)
+        .expect_err("executável explícito ausente deve falhar no dry-run");
+    let profiles_err = err
+        .downcast_ref::<ProfilesError>()
+        .expect("erro deve ser ProfilesError");
+    assert!(matches!(
+        profiles_err,
+        ProfilesError::MissingExecutable { path, .. } if path == r".\app-nao-existe-12345.exe"
+    ));
+    assert_eq!(fx.power.state().plan.as_deref(), Some("Equilibrado"));
+    assert!(fx.power.state().set_calls.is_empty());
+    assert!(fx.display.state().apply_calls.is_empty());
+    assert!(fx.process.state().closed.is_empty());
+    assert!(fx.process.state().launched.is_empty());
+
+    let existing = fx._dir.path().join("app-existe.exe");
+    std::fs::write(&existing, b"stub").unwrap();
+    let mut valid_profile = full_profile();
+    valid_profile.launch_apps[0].executable = existing.to_string_lossy().into_owned();
+    let fx_valid = fixture(default_profiles(valid_profile));
+    let report = fx_valid
+        .manager
+        .apply_profile("jogo", true)
+        .expect("dry-run com executável explícito existente deve passar");
+    assert!(report.dry_run);
+}
+
+#[test]
+fn snapshot_marker_distinguishes_real_current_profile_from_no_active_profile() {
+    let mut profiles = BTreeMap::new();
+    profiles.insert("current".to_string(), full_profile());
+    profiles.insert("trabalho".to_string(), full_profile());
+    let fx = fixture(profiles);
+
+    fx.manager.apply_profile("current", false).unwrap();
+    let state = fx.state_store.load().unwrap();
+    assert_eq!(state.previous_snapshot.unwrap().profile, "");
+    fx.manager.revert_profile().unwrap();
+    assert_eq!(fx.manager.active_profile(), None);
+
+    fx.manager.apply_profile("trabalho", false).unwrap();
+    fx.manager.apply_profile("current", false).unwrap();
+    let state = fx.state_store.load().unwrap();
+    assert_eq!(state.previous_snapshot.unwrap().profile, "trabalho");
+    fx.manager.revert_profile().unwrap();
+    assert_eq!(fx.manager.active_profile().as_deref(), Some("trabalho"));
+}
+

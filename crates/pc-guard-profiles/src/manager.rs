@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{anyhow, Context, Result};
@@ -9,7 +10,7 @@ use pc_guard_core::state::{ProfileSnapshot, State, StateStore};
 
 use crate::backend::{DisplayBackend, PowerBackend, ProcessBackend};
 use crate::error::ProfilesError;
-use crate::types::{DisplayMode, SnapshotDetails, CURRENT_PROFILE_LABEL};
+use crate::types::{DisplayMode, SnapshotDetails, NO_ACTIVE_PROFILE};
 
 pub struct ProfileManager {
     profiles: BTreeMap<String, ProfileConfig>,
@@ -81,12 +82,13 @@ impl ProfileManager {
     ) -> Result<ProfileApplyReport> {
         let _operation = self.lock_operation();
 
-        let active_before = self.active_profile();
-        let snapshot_label = active_before.as_deref().unwrap_or(CURRENT_PROFILE_LABEL);
-        let snapshot = self.capture_snapshot(snapshot_label)?;
-
-        // Valida todos os modos antes de qualquer efeito colateral.
+        // Valida o perfil inteiro antes de qualquer efeito colateral.
+        self.validate_profile(profile)?;
         let planned_modes = self.validate_display_targets(&profile.displays)?;
+
+        let active_before = self.active_profile();
+        let snapshot_label = active_before.as_deref().unwrap_or(NO_ACTIVE_PROFILE);
+        let snapshot = self.capture_snapshot(snapshot_label)?;
 
         let mut actions = Vec::new();
         if let Some(plan) = &profile.power_plan {
@@ -172,34 +174,34 @@ impl ProfileManager {
             };
         }
 
-        let save_result = {
-            let mut state = self.lock_state();
-            let mut updated = state.clone();
+        let save_result: Result<State> = (|| {
+            let current = match &self.store {
+                Some(store) => store.load().map_err(anyhow::Error::from)?,
+                None => self.lock_state().clone(),
+            };
+            let mut updated = current;
             updated.active_profile = Some(name.to_string());
             updated.previous_snapshot = Some(snapshot);
-            let result = match &self.store {
-                Some(store) => store.save(&updated).map_err(anyhow::Error::from),
-                None => Ok(()),
-            };
-            match result {
-                Ok(()) => {
-                    *state = updated;
-                    Ok(())
-                }
-                Err(err) => Err(err),
+            if let Some(store) = &self.store {
+                store.save(&updated).map_err(anyhow::Error::from)?;
+            }
+            Ok(updated)
+        })();
+
+        let updated_state = match save_result {
+            Ok(updated) => updated,
+            Err(save_err) => {
+                return match self.restore_previous(&details, power_started, displays_started) {
+                    Ok(()) => Err(save_err),
+                    Err(rollback_err) => Err(ProfilesError::RollbackFailed {
+                        apply: format!("{save_err:#}"),
+                        rollback: format!("{rollback_err:#}"),
+                    }
+                    .into()),
+                };
             }
         };
-
-        if let Err(save_err) = save_result {
-            return match self.restore_previous(&details, power_started, displays_started) {
-                Ok(()) => Err(save_err),
-                Err(rollback_err) => Err(ProfilesError::RollbackFailed {
-                    apply: format!("{save_err:#}"),
-                    rollback: format!("{rollback_err:#}"),
-                }
-                .into()),
-            };
-        }
+        *self.lock_state() = updated_state;
 
         Ok(ProfileApplyReport {
             dry_run: false,
@@ -210,31 +212,46 @@ impl ProfileManager {
     pub fn snapshot_now(&self) -> Result<Option<ProfileSnapshot>> {
         let _operation = self.lock_operation();
         let active = self.active_profile();
-        let label = active.as_deref().unwrap_or(CURRENT_PROFILE_LABEL);
+        let label = active.as_deref().unwrap_or(NO_ACTIVE_PROFILE);
         Ok(Some(self.capture_snapshot(label)?))
     }
 
     pub fn revert_last(&self) -> Result<()> {
         let _operation = self.lock_operation();
-        let current_state = self.lock_state().clone();
-        let Some(snapshot) = current_state.previous_snapshot.as_ref() else {
+        let memory_state = self.lock_state().clone();
+        let Some(snapshot) = memory_state.previous_snapshot.clone() else {
             return Err(ProfilesError::NoSnapshot.into());
         };
-        let details = Self::decode_snapshot(snapshot)?;
+        let details = Self::decode_snapshot(&snapshot)?;
+        let restored_active = if snapshot.profile.is_empty() {
+            None
+        } else {
+            Some(snapshot.profile)
+        };
 
         self.restore_previous(&details, true, true)?;
 
-        let restored_active =
-            if snapshot.profile == CURRENT_PROFILE_LABEL || snapshot.profile.is_empty() {
-                None
-            } else {
-                Some(snapshot.profile.clone())
-            };
-        let mut updated = current_state;
+        let current = match &self.store {
+            Some(store) => match store.load() {
+                Ok(state) => state,
+                Err(err) => {
+                    let mut fallback = memory_state;
+                    fallback.active_profile = restored_active;
+                    fallback.previous_snapshot = None;
+                    *self.lock_state() = fallback;
+                    return Err(err.into());
+                }
+            },
+            None => memory_state,
+        };
+        let mut updated = current;
         updated.active_profile = restored_active;
         updated.previous_snapshot = None;
         if let Some(store) = &self.store {
-            store.save(&updated).map_err(anyhow::Error::from)?;
+            if let Err(err) = store.save(&updated) {
+                *self.lock_state() = updated;
+                return Err(err.into());
+            }
         }
         *self.lock_state() = updated;
         Ok(())
@@ -259,6 +276,30 @@ impl ProfileManager {
             captured_at: Utc::now(),
             details,
         })
+    }
+
+    fn validate_profile(&self, profile: &ProfileConfig) -> Result<()> {
+        if let Some(plan) = &profile.power_plan {
+            if let Err(err) = self.power.validate_plan(plan) {
+                return Err(ProfilesError::InvalidPowerPlan {
+                    plan: plan.clone(),
+                    reason: format!("{err:#}"),
+                }
+                .into());
+            }
+        }
+        for app in &profile.launch_apps {
+            if app.executable.contains('/') || app.executable.contains('\\') {
+                if !Path::new(&app.executable).is_file() {
+                    return Err(ProfilesError::MissingExecutable {
+                        name: app.name.clone(),
+                        path: app.executable.clone(),
+                    }
+                    .into());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn validate_display_targets(&self, targets: &[DisplayTarget]) -> Result<Vec<DisplayMode>> {
