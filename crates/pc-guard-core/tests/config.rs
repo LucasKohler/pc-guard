@@ -149,22 +149,20 @@ fn profile_without_power_plan_is_valid_and_none() {
 fn starter_profiles_use_displays_with_device_and_launch_apps() {
     let cfg = AppConfig::default_starter();
     let trabalho = cfg.profiles.get("trabalho").unwrap();
-    assert!(!trabalho.displays.is_empty());
-    assert!(!trabalho.launch_apps.is_empty());
-    assert!(!trabalho.close_apps.is_empty());
-    assert_eq!(trabalho.displays[0].refresh_hz, 120);
-    assert_eq!(trabalho.displays[0].device, "\\\\.\\DISPLAY1");
+    assert!(trabalho.power_plan.is_none());
+    assert!(trabalho.displays.is_empty());
+    assert!(trabalho.launch_apps.is_empty());
+    assert!(trabalho.close_apps.is_empty());
 
-    for profile in cfg.profiles.values() {
-        assert!(!profile.displays.is_empty());
-        for display in &profile.displays {
-            assert!(
-                !display.device.trim().is_empty(),
-                "device vazio no perfil '{}'",
-                profile.description
-            );
-        }
-    }
+    let jogo = cfg.profiles.get("jogo").unwrap();
+    assert!(jogo.power_plan.is_none());
+    assert!(jogo.displays.is_empty());
+
+    let parsec = cfg.profiles.get("parsec").unwrap();
+    assert!(parsec.displays.is_empty());
+    assert_eq!(cfg.parsec.mode.width, 1920);
+    assert_eq!(cfg.parsec.mode.height, 1080);
+    assert_eq!(cfg.parsec.mode.refresh_hz, 60);
 }
 
 #[test]
@@ -177,7 +175,15 @@ fn rejects_blank_power_plan_and_empty_display_device() {
     );
 
     let mut cfg = AppConfig::default_starter();
-    cfg.profiles.get_mut("trabalho").unwrap().displays[0].device = "  ".to_string();
+    cfg.profiles.get_mut("trabalho").unwrap().displays.push(
+        pc_guard_core::config::DisplayTarget {
+            name: "Principal".into(),
+            device: "  ".into(),
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+        },
+    );
     assert!(
         matches!(cfg.validate(), Err(ConfigError::InvalidValue(_))),
         "display.device vazio deve ser rejeitado"

@@ -14,7 +14,7 @@ fn handler() -> FnHandler<
         let payload = match &request.command {
             IpcCommand::GetStatus => Some(json!({"status": "ok"})),
             IpcCommand::ListProfiles => Some(json!({"profiles": ["trabalho", "jogo"]})),
-            IpcCommand::ApplyProfile { name, dry_run } => {
+            IpcCommand::ApplyProfile { name, dry_run, .. } => {
                 Some(json!({"profile": name, "dry_run": dry_run}))
             }
             _ => None,
@@ -48,6 +48,7 @@ async fn roundtrip_ndjson_over_duplex() {
             IpcCommand::ApplyProfile {
                 name: "jogo".to_string(),
                 dry_run: true,
+                force: false,
             },
         )),
     )

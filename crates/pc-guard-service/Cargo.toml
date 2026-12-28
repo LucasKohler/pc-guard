@@ -23,7 +23,9 @@ pc-guard-power = { path = "../pc-guard-power" }
 pc-guard-telemetry = { path = "../pc-guard-telemetry" }
 pc-guard-notify = { path = "../pc-guard-notify" }
 pc-guard-profiles = { path = "../pc-guard-profiles" }
+pc-guard-modes = { path = "../pc-guard-modes" }
 pc-guard-ipc = { path = "../pc-guard-ipc" }
+serde = { workspace = true }
 anyhow = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }

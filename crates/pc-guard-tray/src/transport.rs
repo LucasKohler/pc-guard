@@ -82,10 +82,18 @@ impl IpcTransport for PipeTransport {
             }
         }
 
+        let timeout = match &request.command {
+            pc_guard_core::protocol::IpcCommand::ApplyProfile { dry_run, .. } if !*dry_run => {
+                Duration::from_secs(600)
+            }
+            pc_guard_core::protocol::IpcCommand::EnsureLogin
+            | pc_guard_core::protocol::IpcCommand::GetGameWarnings => Duration::from_secs(600),
+            _ => IPC_TIMEOUT,
+        };
         let result = {
             let connected = client.as_mut().expect("cliente IPC conectado");
             runtime.block_on(async {
-                tokio::time::timeout(IPC_TIMEOUT, connected.request(request)).await
+                tokio::time::timeout(timeout, connected.request(request)).await
             })
         };
 

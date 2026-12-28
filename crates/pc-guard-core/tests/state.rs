@@ -14,6 +14,7 @@ fn full_state() -> State {
             captured_at: Utc.with_ymd_and_hms(2025, 1, 2, 3, 4, 5).unwrap(),
             details: json!({ "refresh_hz": 120, "power_plan": "Equilibrado" }),
         }),
+        ..State::default()
     }
 }
 
@@ -58,6 +59,7 @@ fn atomic_save_replaces_existing_state_and_creates_parent_dirs() {
         last_power_record_id: Some(1),
         active_profile: Some("trabalho".to_string()),
         previous_snapshot: None,
+        ..State::default()
     };
     store.save(&first).unwrap();
 
@@ -65,6 +67,7 @@ fn atomic_save_replaces_existing_state_and_creates_parent_dirs() {
         last_power_record_id: Some(2),
         active_profile: Some("parsec".to_string()),
         previous_snapshot: None,
+        ..State::default()
     };
     store.save(&second).unwrap();
 

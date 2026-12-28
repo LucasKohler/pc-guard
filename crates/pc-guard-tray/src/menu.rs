@@ -19,6 +19,9 @@ pub struct NativeTrayMenu {
     revert: MenuItem,
     reload: MenuItem,
     open_config: MenuItem,
+    discord_status: MenuItem,
+    discord_pause: MenuItem,
+    discord_record: MenuItem,
     quit: MenuItem,
     profile_items: Vec<CheckMenuItem>,
     profile_names: Vec<String>,
@@ -64,6 +67,24 @@ impl NativeTrayMenu {
         let _ = menu.append(&open_config);
 
         let _ = menu.append(&PredefinedMenuItem::separator());
+        let discord_status = MenuItem::new(model.discord_status.as_str(), false, None);
+        let discord_pause = MenuItem::with_id(
+            model.discord_pause.id,
+            model.discord_pause.label,
+            model.discord_pause.enabled,
+            None,
+        );
+        let discord_record = MenuItem::with_id(
+            model.discord_record.id,
+            model.discord_record.label,
+            model.discord_record.enabled,
+            None,
+        );
+        let _ = menu.append(&discord_status);
+        let _ = menu.append(&discord_pause);
+        let _ = menu.append(&discord_record);
+
+        let _ = menu.append(&PredefinedMenuItem::separator());
         let quit = MenuItem::with_id(model.quit.id, model.quit.label, model.quit.enabled, None);
         let _ = menu.append(&quit);
 
@@ -76,6 +97,9 @@ impl NativeTrayMenu {
             revert,
             reload,
             open_config,
+            discord_status,
+            discord_pause,
+            discord_record,
             quit,
             profile_items: Vec::new(),
             profile_names: Vec::new(),
@@ -96,6 +120,9 @@ impl NativeTrayMenu {
         sync_fixed_entry(&self.revert, &model.revert);
         sync_fixed_entry(&self.reload, &model.reload);
         sync_fixed_entry(&self.open_config, &model.open_config);
+        let _ = self.discord_status.set_text(model.discord_status.as_str());
+        sync_fixed_entry(&self.discord_pause, &model.discord_pause);
+        sync_fixed_entry(&self.discord_record, &model.discord_record);
         sync_fixed_entry(&self.quit, &model.quit);
 
         let names_match = self.profile_names.len() == model.profiles.len()

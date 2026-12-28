@@ -5,7 +5,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const STARTER_PROFILES: [&str; 4] = ["trabalho", "dev-pessoal", "jogo", "parsec"];
+use crate::modes::{DiscordMuteConfig, ModesConfig, ParsecConfig};
+
+pub const STARTER_PROFILES: [&str; 3] = ["trabalho", "jogo", "parsec"];
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ConfigError {
@@ -95,6 +97,12 @@ pub struct AppConfig {
     pub power: PowerConfig,
     pub thermal: ThermalConfig,
     pub profiles: BTreeMap<String, ProfileConfig>,
+    #[serde(default)]
+    pub modes: ModesConfig,
+    #[serde(default)]
+    pub parsec: ParsecConfig,
+    #[serde(default)]
+    pub discord_mute: DiscordMuteConfig,
 }
 
 impl AppConfig {
@@ -104,98 +112,36 @@ impl AppConfig {
         profiles.insert(
             "trabalho".to_string(),
             ProfileConfig {
-                description: "Setup de trabalho".to_string(),
-                power_plan: Some("Equilibrado".to_string()),
-                displays: vec![DisplayTarget {
-                    name: "Principal".to_string(),
-                    device: "\\\\.\\DISPLAY1".to_string(),
-                    width: 2560,
-                    height: 1440,
-                    refresh_hz: 120,
-                }],
-                launch_apps: vec![
-                    AppLaunch {
-                        name: "Outlook".to_string(),
-                        executable: "outlook.exe".to_string(),
-                        args: vec![],
-                    },
-                    AppLaunch {
-                        name: "Teams".to_string(),
-                        executable: "teams.exe".to_string(),
-                        args: vec![],
-                    },
-                ],
-                close_apps: vec!["steam".to_string(), "discord".to_string()],
-            },
-        );
-
-        profiles.insert(
-            "dev-pessoal".to_string(),
-            ProfileConfig {
-                description: "Desenvolvimento pessoal".to_string(),
-                power_plan: Some("Alto desempenho".to_string()),
-                displays: vec![DisplayTarget {
-                    name: "Principal".to_string(),
-                    device: "\\\\.\\DISPLAY1".to_string(),
-                    width: 2560,
-                    height: 1440,
-                    refresh_hz: 144,
-                }],
-                launch_apps: vec![
-                    AppLaunch {
-                        name: "VS Code".to_string(),
-                        executable: "code".to_string(),
-                        args: vec![],
-                    },
-                    AppLaunch {
-                        name: "Terminal".to_string(),
-                        executable: "wt.exe".to_string(),
-                        args: vec![],
-                    },
-                ],
-                close_apps: vec!["steam".to_string()],
+                description: "Modo trabalho: religa o setup de IA, Docker, Hindsight e QMD"
+                    .to_string(),
+                power_plan: None,
+                displays: vec![],
+                launch_apps: vec![],
+                close_apps: vec![],
             },
         );
 
         profiles.insert(
             "jogo".to_string(),
             ProfileConfig {
-                description: "Sessão de jogos".to_string(),
-                power_plan: Some("Alto desempenho".to_string()),
-                displays: vec![DisplayTarget {
-                    name: "Principal".to_string(),
-                    device: "\\\\.\\DISPLAY1".to_string(),
-                    width: 2560,
-                    height: 1440,
-                    refresh_hz: 144,
-                }],
-                launch_apps: vec![AppLaunch {
-                    name: "Steam".to_string(),
-                    executable: "steam.exe".to_string(),
-                    args: vec![],
-                }],
-                close_apps: vec!["outlook".to_string(), "teams".to_string()],
+                description: "Modo jogo: fecha o setup de IA e desliga Docker/Hindsight/WSL"
+                    .to_string(),
+                power_plan: None,
+                displays: vec![],
+                launch_apps: vec![],
+                close_apps: vec![],
             },
         );
 
         profiles.insert(
             "parsec".to_string(),
             ProfileConfig {
-                description: "Acesso remoto via Parsec".to_string(),
-                power_plan: Some("Alto desempenho".to_string()),
-                displays: vec![DisplayTarget {
-                    name: "Virtual".to_string(),
-                    device: "\\\\.\\DISPLAY1".to_string(),
-                    width: 1920,
-                    height: 1080,
-                    refresh_hz: 60,
-                }],
-                launch_apps: vec![AppLaunch {
-                    name: "Parsec".to_string(),
-                    executable: "parsec.exe".to_string(),
-                    args: vec![],
-                }],
-                close_apps: vec!["steam".to_string()],
+                description: "Modo Parsec: Full HD 60 Hz no monitor principal, sem gravar no registro"
+                    .to_string(),
+                power_plan: None,
+                displays: vec![],
+                launch_apps: vec![],
+                close_apps: vec![],
             },
         );
 
@@ -231,6 +177,9 @@ impl AppConfig {
                 notify_recovery: true,
             },
             profiles,
+            modes: ModesConfig::kohler_defaults(),
+            parsec: ParsecConfig::default(),
+            discord_mute: DiscordMuteConfig::default(),
         }
     }
 
@@ -287,6 +236,77 @@ impl AppConfig {
             return Err(ConfigError::InvalidValue(
                 "thermal.fan_zero_rpm_cycles deve ser maior que zero".to_string(),
             ));
+        }
+
+        if let Some(login_mode) = &self.modes.login_mode {
+            let normalized = login_mode.trim().to_ascii_lowercase();
+            if !normalized.is_empty() && normalized != "jogo" && normalized != "trabalho" {
+                return Err(ConfigError::InvalidValue(
+                    "modes.login_mode deve ser 'jogo', 'trabalho' ou omitido".to_string(),
+                ));
+            }
+        }
+        if self.modes.close_timeout_secs == 0 {
+            return Err(ConfigError::InvalidValue(
+                "modes.close_timeout_secs deve ser maior que zero".to_string(),
+            ));
+        }
+        if self.modes.enabled {
+            let mut seen = std::collections::BTreeSet::new();
+            for piece in &self.modes.pieces {
+                if piece.id.trim().is_empty() {
+                    return Err(ConfigError::InvalidValue(
+                        "modes.pieces[].id não pode ser vazio".to_string(),
+                    ));
+                }
+                if !seen.insert(piece.id.clone()) {
+                    return Err(ConfigError::InvalidValue(format!(
+                        "modes.pieces id duplicado: {}",
+                        piece.id
+                    )));
+                }
+            }
+        }
+        if self.parsec.enabled {
+            if self.parsec.monitor.trim().is_empty() {
+                return Err(ConfigError::InvalidValue(
+                    "parsec.monitor não pode ser vazio".to_string(),
+                ));
+            }
+            if self.parsec.mode.is_blank() {
+                return Err(ConfigError::InvalidValue(
+                    "parsec.mode precisa de largura, altura e Hz maiores que zero".to_string(),
+                ));
+            }
+            if self.parsec.fallback.is_blank() {
+                return Err(ConfigError::InvalidValue(
+                    "parsec.fallback precisa de largura, altura e Hz maiores que zero".to_string(),
+                ));
+            }
+            if self.parsec.poll_interval_secs == 0 {
+                return Err(ConfigError::InvalidValue(
+                    "parsec.poll_interval_secs deve ser maior que zero".to_string(),
+                ));
+            }
+        }
+        if self.discord_mute.enabled {
+            if self.discord_mute.key.trim().is_empty() {
+                return Err(ConfigError::InvalidValue(
+                    "discord_mute.key não pode ser vazio".to_string(),
+                ));
+            }
+            if self.discord_mute.poll_interval_ms == 0 {
+                return Err(ConfigError::InvalidValue(
+                    "discord_mute.poll_interval_ms deve ser maior que zero".to_string(),
+                ));
+            }
+            for app in &self.discord_mute.apps {
+                if app.name.trim().is_empty() || app.pattern.trim().is_empty() {
+                    return Err(ConfigError::InvalidValue(
+                        "discord_mute.apps exige name e pattern".to_string(),
+                    ));
+                }
+            }
         }
 
         for (name, profile) in &self.profiles {

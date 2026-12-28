@@ -46,12 +46,13 @@ impl IpcTransport for FakeService {
         let payload = match &request.command {
             IpcCommand::GetStatus => self.status.clone(),
             IpcCommand::ListProfiles => Some(json!({ "profiles": self.profiles })),
-            IpcCommand::ApplyProfile { name, dry_run } => {
+            IpcCommand::ApplyProfile { name, dry_run, .. } => {
                 Some(json!({ "profile": name, "dry_run": dry_run }))
             }
             IpcCommand::RevertProfile => Some(json!({})),
             IpcCommand::ReloadConfig => Some(json!({})),
             IpcCommand::SendTestAlert { .. } => Some(json!({})),
+            _ => Some(json!({})),
         };
         Ok(IpcResponse::success(&request, payload))
     }
@@ -180,6 +181,7 @@ fn clicar_em_perfil_dispara_apply_profile_e_marca_novo_ativo() {
         ActionOutcome::CommandSent(IpcCommand::ApplyProfile {
             name: "jogo".to_string(),
             dry_run: false,
+            force: false,
         })
     );
     assert_eq!(
@@ -187,6 +189,7 @@ fn clicar_em_perfil_dispara_apply_profile_e_marca_novo_ativo() {
         vec![IpcCommand::ApplyProfile {
             name: "jogo".to_string(),
             dry_run: false,
+            force: false,
         }]
     );
 
@@ -305,6 +308,7 @@ fn perfis_com_espaco_preservam_ids_distintos_e_clique_seleciona_nome_exato() {
         ActionOutcome::CommandSent(IpcCommand::ApplyProfile {
             name: "jogo ".to_string(),
             dry_run: false,
+            force: false,
         })
     );
     let outcome = tray
@@ -315,6 +319,7 @@ fn perfis_com_espaco_preservam_ids_distintos_e_clique_seleciona_nome_exato() {
         ActionOutcome::CommandSent(IpcCommand::ApplyProfile {
             name: "jogo".to_string(),
             dry_run: false,
+            force: false,
         })
     );
     assert_eq!(
@@ -323,10 +328,12 @@ fn perfis_com_espaco_preservam_ids_distintos_e_clique_seleciona_nome_exato() {
             IpcCommand::ApplyProfile {
                 name: "jogo ".to_string(),
                 dry_run: false,
+                force: false,
             },
             IpcCommand::ApplyProfile {
                 name: "jogo".to_string(),
                 dry_run: false,
+                force: false,
             },
         ]
     );

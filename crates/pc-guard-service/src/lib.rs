@@ -8,6 +8,7 @@ pub mod app;
 pub mod args;
 pub mod daemon;
 pub mod paths;
+pub mod session;
 pub mod sink;
 
 #[cfg(windows)]

@@ -15,13 +15,42 @@ pub struct IpcRequest {
 pub enum IpcCommand {
     GetStatus,
     ListProfiles,
-    ApplyProfile { name: String, dry_run: bool },
+    ApplyProfile {
+        name: String,
+        dry_run: bool,
+        #[serde(default)]
+        force: bool,
+    },
     RevertProfile,
     ReloadConfig,
     SendTestAlert {
         #[serde(default)]
         message: Option<String>,
     },
+    SessionHello,
+    SessionPoll,
+    SessionComplete {
+        job_id: String,
+        ok: bool,
+        #[serde(default)]
+        payload: Option<Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    ReportParsec {
+        guests: Vec<String>,
+    },
+    ReportDiscordMute {
+        paused: bool,
+        holding: bool,
+        apps: Vec<String>,
+    },
+    GetGameWarnings,
+    EnsureLogin,
+    SetDiscordMutePaused {
+        paused: bool,
+    },
+    RecordDiscordMuteKey,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

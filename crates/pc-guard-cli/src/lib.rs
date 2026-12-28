@@ -83,6 +83,10 @@ pub enum ProfileAction {
         /// Simula a aplicação sem alterar o sistema
         #[arg(long)]
         dry_run: bool,
+
+        /// Entra no modo jogo mesmo com agentes do Orca ou workers ativos
+        #[arg(long)]
+        force: bool,
     },
 
     /// Reverte o último perfil aplicado
@@ -214,13 +218,24 @@ pub async fn run_async(cli: Cli) -> Result<(), CliError> {
                 let payload = send_ipc(&pipe, IpcCommand::ListProfiles).await?;
                 print_profile_list(payload)
             }
-            ProfileAction::Apply { name, dry_run } => {
-                let payload = send_ipc(
+            ProfileAction::Apply {
+                name,
+                dry_run,
+                force,
+            } => {
+                let timeout = if dry_run {
+                    configured_ipc_timeout()
+                } else {
+                    Duration::from_secs(600)
+                };
+                let payload = send_ipc_with_timeout(
                     &pipe,
                     IpcCommand::ApplyProfile {
                         name: name.clone(),
                         dry_run,
+                        force,
                     },
+                    timeout,
                 )
                 .await?;
                 let fallback = if dry_run {

@@ -7,6 +7,8 @@ pub const MENU_ID_REVERT_PROFILE: &str = "revert-profile";
 pub const MENU_ID_RELOAD_CONFIG: &str = "reload-config";
 pub const MENU_ID_OPEN_CONFIG: &str = "open-config";
 pub const MENU_ID_QUIT_TRAY: &str = "quit-tray";
+pub const MENU_ID_DISCORD_PAUSE: &str = "discord-pause";
+pub const MENU_ID_DISCORD_RECORD: &str = "discord-record";
 pub const PROFILE_MENU_ID_PREFIX: &str = "profile:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +36,9 @@ pub struct StatusReport {
     pub gpu_temp_c: Option<f32>,
     pub active_profile: Option<String>,
     pub can_revert: bool,
+    pub discord_paused: bool,
+    pub discord_holding: bool,
+    pub discord_apps: Vec<String>,
 }
 
 impl Default for StatusReport {
@@ -44,6 +49,9 @@ impl Default for StatusReport {
             gpu_temp_c: None,
             active_profile: None,
             can_revert: false,
+            discord_paused: false,
+            discord_holding: false,
+            discord_apps: Vec::new(),
         }
     }
 }
@@ -74,6 +82,25 @@ impl StatusReport {
             .and_then(Value::as_bool)
             .or_else(|| has_previous_snapshot(value))
             .unwrap_or(active_profile.is_some());
+        let discord = value.get("discord_mute");
+        let discord_paused = discord
+            .and_then(|item| item.get("paused"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let discord_holding = discord
+            .and_then(|item| item.get("holding"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let discord_apps = discord
+            .and_then(|item| item.get("apps"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         Ok(Self {
             health,
@@ -81,6 +108,9 @@ impl StatusReport {
             gpu_temp_c,
             active_profile,
             can_revert,
+            discord_paused,
+            discord_holding,
+            discord_apps,
         })
     }
 }
@@ -255,6 +285,9 @@ pub struct TrayState {
     pub can_revert: bool,
     pub profiles: Vec<String>,
     pub last_error: Option<String>,
+    pub discord_paused: bool,
+    pub discord_holding: bool,
+    pub discord_apps: Vec<String>,
 }
 
 impl TrayState {
@@ -267,6 +300,9 @@ impl TrayState {
             can_revert: false,
             profiles: Vec::new(),
             last_error: None,
+            discord_paused: false,
+            discord_holding: false,
+            discord_apps: Vec::new(),
         }
     }
 
@@ -277,6 +313,9 @@ impl TrayState {
         self.active_profile = report.active_profile;
         self.can_revert = report.can_revert;
         self.last_error = None;
+        self.discord_paused = report.discord_paused;
+        self.discord_holding = report.discord_holding;
+        self.discord_apps = report.discord_apps.clone();
     }
 
     pub fn apply_profiles(&mut self, profiles: Vec<String>) {
@@ -293,7 +332,7 @@ impl TrayState {
     }
 
     pub fn tooltip(&self) -> String {
-        match self.health {
+        let base = match self.health {
             Health::Disconnected => {
                 "pc-guard — Desconectado\nServiço indisponível; reconectando automaticamente"
                     .to_string()
@@ -308,7 +347,15 @@ impl TrayState {
                     profile
                 )
             }
-        }
+        };
+        let mute = if self.discord_paused {
+            "Mudo Discord: pausado".to_string()
+        } else if self.discord_holding {
+            format!("Mudo Discord: {}", self.discord_apps.join(", "))
+        } else {
+            "Mudo Discord: livre".to_string()
+        };
+        format!("{base}\n{mute}")
     }
 
     pub fn menu(&self) -> MenuModel {
@@ -356,6 +403,27 @@ impl TrayState {
                 label: "Sair da bandeja",
                 enabled: true,
             },
+            discord_pause: MenuEntry {
+                id: MENU_ID_DISCORD_PAUSE,
+                label: if self.discord_paused {
+                    "Retomar mudo do Discord"
+                } else {
+                    "Pausar mudo do Discord"
+                },
+                enabled: connected,
+            },
+            discord_record: MenuEntry {
+                id: MENU_ID_DISCORD_RECORD,
+                label: "Gravar tecla F15 no Discord (5s)",
+                enabled: connected,
+            },
+            discord_status: if self.discord_paused {
+                "Discord: pausado".to_string()
+            } else if self.discord_holding {
+                format!("Discord mutado: {}", self.discord_apps.join(", "))
+            } else {
+                "Discord: nenhuma IA no microfone".to_string()
+            },
         }
     }
 
@@ -398,6 +466,9 @@ pub struct MenuModel {
     pub reload: MenuEntry,
     pub open_config: MenuEntry,
     pub quit: MenuEntry,
+    pub discord_pause: MenuEntry,
+    pub discord_record: MenuEntry,
+    pub discord_status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -413,6 +484,8 @@ pub enum MenuAction {
     RevertProfile,
     ReloadConfig,
     OpenConfig,
+    ToggleDiscordMute,
+    RecordDiscordMuteKey,
     Exit,
 }
 
@@ -423,6 +496,8 @@ impl MenuAction {
             MENU_ID_RELOAD_CONFIG => Some(MenuAction::ReloadConfig),
             MENU_ID_OPEN_CONFIG => Some(MenuAction::OpenConfig),
             MENU_ID_QUIT_TRAY => Some(MenuAction::Exit),
+            MENU_ID_DISCORD_PAUSE => Some(MenuAction::ToggleDiscordMute),
+            MENU_ID_DISCORD_RECORD => Some(MenuAction::RecordDiscordMuteKey),
             _ => id
                 .strip_prefix(PROFILE_MENU_ID_PREFIX)
                 .filter(|name| !name.is_empty())
@@ -547,10 +622,15 @@ impl TrayController {
             MenuAction::SelectProfile(name) => IpcCommand::ApplyProfile {
                 name: name.clone(),
                 dry_run: false,
+                force: false,
             },
             MenuAction::RevertProfile => IpcCommand::RevertProfile,
             MenuAction::ReloadConfig => IpcCommand::ReloadConfig,
             MenuAction::OpenConfig => return ActionOutcome::OpenConfig,
+            MenuAction::ToggleDiscordMute => IpcCommand::SetDiscordMutePaused {
+                paused: !self.state.discord_paused,
+            },
+            MenuAction::RecordDiscordMuteKey => IpcCommand::RecordDiscordMuteKey,
             MenuAction::Exit => return ActionOutcome::Exit,
         };
 
@@ -558,7 +638,7 @@ impl TrayController {
         match transport.send(request) {
             Ok(response) if response.ok => {
                 match &command {
-                    IpcCommand::ApplyProfile { name, dry_run } if !*dry_run => {
+                    IpcCommand::ApplyProfile { name, dry_run, .. } if !*dry_run => {
                         self.state.active_profile = Some(name.clone());
                         self.state.can_revert = true;
                     }

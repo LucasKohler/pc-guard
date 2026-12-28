@@ -95,7 +95,7 @@ async fn profile_apply_dry_run_sends_name_and_flag_and_prints_result() {
     let (out, requests) = run_cli_with_mock(
         &["profile", "apply", "jogo", "--dry-run"],
         |request| match &request.command {
-            IpcCommand::ApplyProfile { name, dry_run } => IpcResponse::success(
+            IpcCommand::ApplyProfile { name, dry_run, .. } => IpcResponse::success(
                 request,
                 Some(json!({
                     "profile": name,
@@ -127,6 +127,7 @@ async fn profile_apply_dry_run_sends_name_and_flag_and_prints_result() {
         IpcCommand::ApplyProfile {
             name: "jogo".to_string(),
             dry_run: true,
+            force: false,
         }
     );
 }
@@ -136,7 +137,7 @@ async fn profile_apply_without_flag_sends_dry_run_false_by_default() {
     // Mock: daemon fora do escopo; Named Pipe real com resposta controlada.
     let (out, requests) = run_cli_with_mock(&["profile", "apply", "trabalho"], |request| {
         match &request.command {
-            IpcCommand::ApplyProfile { name, dry_run } => IpcResponse::success(
+            IpcCommand::ApplyProfile { name, dry_run, .. } => IpcResponse::success(
                 request,
                 Some(json!({"profile": name, "dry_run": dry_run})),
             ),
@@ -155,6 +156,7 @@ async fn profile_apply_without_flag_sends_dry_run_false_by_default() {
         IpcCommand::ApplyProfile {
             name: "trabalho".to_string(),
             dry_run: false,
+            force: false,
         }
     );
 }

@@ -52,6 +52,9 @@ fn base_config() -> AppConfig {
     cfg.thermal.fan_zero_rpm_cycles = 3;
     cfg.thermal.notify_recovery = true;
 
+    cfg.modes.enabled = false;
+    cfg.parsec.enabled = false;
+    cfg.discord_mute.enabled = false;
     cfg.profiles = BTreeMap::new();
     cfg.profiles.insert(
         "trabalho".to_string(),
@@ -927,6 +930,7 @@ async fn ipc_apply_and_revert_profile_drive_real_manager_and_state() {
         IpcCommand::ApplyProfile {
             name: "jogo".to_string(),
             dry_run: false,
+            force: false,
         },
     )
     .await;
@@ -982,6 +986,7 @@ async fn ipc_apply_and_revert_profile_drive_real_manager_and_state() {
         IpcCommand::ApplyProfile {
             name: "inexistente".to_string(),
             dry_run: false,
+            force: false,
         },
     )
     .await;
@@ -1019,6 +1024,7 @@ async fn ipc_reload_config_adds_profile_and_rejects_invalid_config() {
         IpcCommand::ApplyProfile {
             name: "trabalho".to_string(),
             dry_run: false,
+            force: false,
         },
     )
     .await;
@@ -1075,6 +1081,7 @@ async fn ipc_reload_config_adds_profile_and_rejects_invalid_config() {
         IpcCommand::ApplyProfile {
             name: "novo".to_string(),
             dry_run: false,
+            force: false,
         },
     )
     .await;

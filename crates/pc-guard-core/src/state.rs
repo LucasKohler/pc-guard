@@ -32,6 +32,39 @@ pub struct State {
     pub active_profile: Option<String>,
     #[serde(default)]
     pub previous_snapshot: Option<ProfileSnapshot>,
+    #[serde(default)]
+    pub closed_pieces: Vec<String>,
+    #[serde(default)]
+    pub orca_resume: Vec<OrcaResumeAgent>,
+    #[serde(default)]
+    pub orca_closed_at: Option<String>,
+    #[serde(default)]
+    pub parsec_saved_mode: Option<SavedDisplayMode>,
+    #[serde(default)]
+    pub busy: bool,
+    #[serde(default)]
+    pub busy_step: String,
+    #[serde(default)]
+    pub last_result: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OrcaResumeAgent {
+    pub id: String,
+    #[serde(default)]
+    pub agent: String,
+    #[serde(default)]
+    pub workspace: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedDisplayMode {
+    pub device: String,
+    pub width: u32,
+    pub height: u32,
+    pub refresh_hz: u32,
 }
 
 #[derive(Debug, Clone)]

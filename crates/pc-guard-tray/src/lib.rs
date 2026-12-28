@@ -3,6 +3,7 @@
 pub mod menu;
 pub mod state;
 pub mod transport;
+pub mod worker;
 
 pub use menu::NativeTrayMenu;
 pub use state::{

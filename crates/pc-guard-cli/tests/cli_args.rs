@@ -32,7 +32,7 @@ fn help_lists_all_commands_subcommands_and_global_options() {
         (vec!["profile", "--help"], vec!["list", "apply", "revert"]),
         (
             vec!["profile", "apply", "--help"],
-            vec!["--dry-run", "NAME"],
+            vec!["--dry-run", "--force", "NAME"],
         ),
         (vec!["config", "--help"], vec!["init", "validate", "reload"]),
         (

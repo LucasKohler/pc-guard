@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use pc_guard_core::AppConfig;
 use pc_guard_tray::menu::NativeTrayMenu;
 use pc_guard_tray::state::{Health, MenuAction, TrayController, TrayView};
-use pc_guard_tray::transport::PipeTransport;
+use pc_guard_tray::transport::{IpcTransport, PipeTransport};
+use pc_guard_tray::worker::run_session_worker;
 use tray_icon::menu::MenuEvent;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -47,6 +48,9 @@ fn main() {
     let worker_stop = Arc::clone(&stop_flag);
     let (event_tx, event_rx) = mpsc::channel::<WorkerEvent>();
     let (request_tx, request_rx) = mpsc::channel::<WorkerRequest>();
+    let session_pipe = pipe_name.clone();
+    let session_stop = Arc::clone(&stop_flag);
+    let session_worker = thread::spawn(move || run_session_worker(session_pipe, session_stop));
     let worker = thread::spawn(move || run_worker(request_rx, event_tx, pipe_name, worker_stop));
 
     let menu_channel = MenuEvent::receiver();
@@ -84,6 +88,9 @@ fn main() {
                         running = false;
                         windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
                     }
+                    MenuAction::ToggleDiscordMute | MenuAction::RecordDiscordMuteKey => {
+                        let _ = request_tx.send(WorkerRequest::Action(action));
+                    }
                     other => {
                         if matches!(other, MenuAction::SelectProfile(_)) {
                             // O CheckMenuItem nativo alterna no clique; força sync no
@@ -107,6 +114,7 @@ fn main() {
     // uma chamada IPC em voo pode estar esperando o timeout de 2s.
     drop(tray_icon);
     drop(worker);
+    drop(session_worker);
 }
 
 fn run_worker(
@@ -147,8 +155,14 @@ fn run_worker(
                     MenuAction::SelectProfile(_)
                         | MenuAction::RevertProfile
                         | MenuAction::ReloadConfig
+                        | MenuAction::ToggleDiscordMute
+                        | MenuAction::RecordDiscordMuteKey
                 );
                 if sends_ipc {
+                    let action = confirm_game_mode_if_needed(&mut controller, &mut transport, action);
+                    let Some(action) = action else {
+                        continue;
+                    };
                     let _ = controller.handle_action(&mut transport, action);
                     if stop_flag.load(Ordering::SeqCst) {
                         break;
@@ -174,6 +188,75 @@ fn run_worker(
             last_poll = Instant::now();
         }
     }
+}
+
+fn confirm_game_mode_if_needed(
+    controller: &mut TrayController,
+    transport: &mut PipeTransport,
+    action: MenuAction,
+) -> Option<MenuAction> {
+    let MenuAction::SelectProfile(name) = &action else {
+        return Some(action);
+    };
+    if name != "jogo" {
+        return Some(action);
+    }
+    let request = pc_guard_core::protocol::IpcRequest::new(
+        "tray-warnings",
+        pc_guard_core::protocol::IpcCommand::GetGameWarnings,
+    );
+    let warnings = match transport.send(request) {
+        Ok(response) if response.ok => response
+            .payload
+            .and_then(|payload| payload.get("warnings").cloned())
+            .and_then(|value| serde_json::from_value::<Vec<String>>(value).ok())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    if warnings.is_empty() {
+        return Some(action);
+    }
+    if !ask_force_game_mode(&warnings) {
+        return None;
+    }
+    let apply = pc_guard_core::protocol::IpcRequest::new(
+        "tray-force-jogo",
+        pc_guard_core::protocol::IpcCommand::ApplyProfile {
+            name: "jogo".to_string(),
+            dry_run: false,
+            force: true,
+        },
+    );
+    let _ = transport.send(apply);
+    let _ = controller.poll(transport);
+    None
+}
+
+#[cfg(windows)]
+fn ask_force_game_mode(warnings: &[String]) -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
+    };
+    let text = format!(
+        "Atenção:\n- {}\n\nEntrar no modo jogo mesmo assim? Esse trabalho será interrompido.",
+        warnings.join("\n- ")
+    );
+    let wide_text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_title: Vec<u16> = "Modo jogo".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(wide_text.as_ptr()),
+            PCWSTR(wide_title.as_ptr()),
+            MB_YESNO | MB_ICONWARNING,
+        ) == IDYES
+    }
+}
+
+#[cfg(not(windows))]
+fn ask_force_game_mode(_warnings: &[String]) -> bool {
+    false
 }
 
 fn poll_and_publish(
