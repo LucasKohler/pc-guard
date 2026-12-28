@@ -1,6 +1,6 @@
 Orquestrador: agy · Revisor: Codex
 Trilha: Completa
-Dependências novas: tokio, serde, serde_json, toml, thiserror, anyhow, tracing, tracing-subscriber, chrono, clap, reqwest, nvml-wrapper, windows, windows-service, tray-icon, directories, tempfile
+Dependências novas: pc-guard-core, tokio, serde, serde_json, toml, thiserror, anyhow, tracing, tracing-subscriber, chrono, clap, reqwest, nvml-wrapper, windows, windows-service, tray-icon, directories, tempfile
 Migração: nenhuma
 
 # Proposal
