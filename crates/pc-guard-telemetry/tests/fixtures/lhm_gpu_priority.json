@@ -1,0 +1,40 @@
+{
+  "Text": "Sensor",
+  "Children": [
+    {
+      "Text": "PC",
+      "Children": [
+        {
+          "Text": "Intel(R) UHD Graphics 770",
+          "Children": [
+            {
+              "Text": "Temperatures",
+              "Children": [
+                {
+                  "Text": "GPU Core",
+                  "Value": "70.0 °C",
+                  "SensorId": "/gpu-intel/0/temperature/0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Text": "NVIDIA GeForce RTX 4070 Ti",
+          "Children": [
+            {
+              "Text": "Temperatures",
+              "Children": [
+                {
+                  "Text": "GPU Core",
+                  "Value": "58.5 °C",
+                  "SensorId": "/gpu-nvidia/0/temperature/0"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
