@@ -48,14 +48,14 @@
   - REF: `openspec/changes/daemon-pc-guard/specs/setup-profiles/spec.md`, `openspec/changes/daemon-pc-guard/design.md`
   - TESTES: escrever antes testes com backends mockados de energia/display/processos cobrindo: aplicação completa de perfil salvando snapshot, modo `dry-run` sem efeitos colaterais, rejeição de modo de monitor não suportado e rollback automático restaurando plano de energia e monitores anteriores quando uma etapa crítica falha.
 
-- [ ] 3.5 [worker] Implementar binário CLI `pc-guard` (`crates/pc-guard-cli`) com subcomandos `status`, `profile list|apply [--dry-run]|revert`, `config init|validate|reload`, `test-alert` e `service install|uninstall|status`, comunicando-se via `pc-guard-ipc`.
+- [x] 3.5 [worker] Implementar binário CLI `pc-guard` (`crates/pc-guard-cli`) com subcomandos `status`, `profile list|apply [--dry-run]|revert`, `config init|validate|reload`, `test-alert` e `service install|uninstall|status`, comunicando-se via `pc-guard-ipc`.
   - ALVOS: `crates/pc-guard-cli/**`
   - DEPENDE DE: 2.1
   - VALIDADOR: `cargo test`
   - REF: `openspec/changes/daemon-pc-guard/specs/daemon-ipc-service/spec.md`, `openspec/changes/daemon-pc-guard/specs/setup-profiles/spec.md`
   - TESTES: escrever antes testes cobrindo parsing de argumentos (`clap`), `config init`/`validate` em diretório temporário, execução de `status` e `profile apply` contra servidor IPC mockado e código de saída != 0 com mensagem clara quando o Named Pipe está indisponível.
 
-- [ ] 3.6 [worker] Implementar aplicativo de bandeja no login `pc-guard-tray` (`crates/pc-guard-tray`) com `tray-icon` + loop Win32, polling periódico via `pc-guard-ipc`, tooltip de saúde/temperaturas/perfil ativo, menu de contexto (trocar perfil, reverter, recarregar config, abrir config, sair) e reconexão automática quando o serviço está offline.
+- [x] 3.6 [worker] Implementar aplicativo de bandeja no login `pc-guard-tray` (`crates/pc-guard-tray`) com `tray-icon` + loop Win32, polling periódico via `pc-guard-ipc`, tooltip de saúde/temperaturas/perfil ativo, menu de contexto (trocar perfil, reverter, recarregar config, abrir config, sair) e reconexão automática quando o serviço está offline.
   - ALVOS: `crates/pc-guard-tray/**`
   - DEPENDE DE: 2.1
   - VALIDADOR: `cargo test`
