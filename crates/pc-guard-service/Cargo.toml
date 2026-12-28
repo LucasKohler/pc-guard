@@ -1,0 +1,40 @@
+[package]
+name = "pc-guard-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "pc-guard-daemon"
+
+[lib]
+name = "pc_guard_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pc-guard-daemon"
+path = "src/main.rs"
+
+[[bin]]
+name = "pc-guard-service"
+path = "src/bin/pc-guard-service.rs"
+
+[dependencies]
+pc-guard-core = { path = "../pc-guard-core" }
+pc-guard-power = { path = "../pc-guard-power" }
+pc-guard-telemetry = { path = "../pc-guard-telemetry" }
+pc-guard-notify = { path = "../pc-guard-notify" }
+pc-guard-profiles = { path = "../pc-guard-profiles" }
+pc-guard-ipc = { path = "../pc-guard-ipc" }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+clap = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-service = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
