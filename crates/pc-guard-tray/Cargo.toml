@@ -1,0 +1,20 @@
+[package]
+name = "pc-guard-tray"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pc-guard-core = { path = "../pc-guard-core" }
+pc-guard-ipc = { path = "../pc-guard-ipc" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tray-icon = { workspace = true }
+directories = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
