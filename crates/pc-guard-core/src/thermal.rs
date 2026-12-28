@@ -102,6 +102,10 @@ impl ComponentTracker {
 struct FanTracker {
     consecutive_cycles: u32,
     fault: bool,
+    /// Header só entra na guarda de 0 RPM depois de ter sido visto girando.
+    /// Placas-mãe expõem conectores vazios que o LibreHardwareMonitor lê como 0 RPM
+    /// o tempo todo; tratá-los como falha dispara alerta falso acima de ~55 °C.
+    seen_spinning: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -170,7 +174,11 @@ impl ThermalEngine {
                 .unwrap_or(false);
 
             let tracker = self.fan_trackers.entry(fan.id.clone()).or_default();
-            let (zero_rpm, alert, cycles) = if fan.rpm == 0 && above_guard {
+            if fan.rpm > 0 {
+                tracker.seen_spinning = true;
+            }
+            let (zero_rpm, alert, cycles) = if fan.rpm == 0 && above_guard && tracker.seen_spinning
+            {
                 tracker.consecutive_cycles = tracker.consecutive_cycles.saturating_add(1);
                 let detected = tracker.consecutive_cycles >= required_cycles;
                 let alert = detected && !tracker.fault;
