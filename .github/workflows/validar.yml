@@ -56,6 +56,6 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Validador completo
-        if: steps.escopo.outputs.codigo == 'true'
+        if: steps.escopo.outputs.codigo == 'true' && hashFiles('Cargo.toml') != ''
         run: |
           cargo test
