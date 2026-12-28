@@ -1,0 +1,23 @@
+[package]
+name = "pc-guard-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "pc-guard"
+path = "src/main.rs"
+
+[dependencies]
+pc-guard-core = { path = "../pc-guard-core" }
+pc-guard-ipc = { path = "../pc-guard-ipc" }
+clap = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-service = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
