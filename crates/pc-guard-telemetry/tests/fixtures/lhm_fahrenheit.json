@@ -1,0 +1,40 @@
+{
+  "Text": "Sensor",
+  "Children": [
+    {
+      "Text": "PC",
+      "Children": [
+        {
+          "Text": "AMD Ryzen 7 7800X3D",
+          "Children": [
+            {
+              "Text": "Temperatures",
+              "Children": [
+                {
+                  "Text": "CPU Package",
+                  "Value": "140.0 °F",
+                  "SensorId": "/amdcpu/0/temperature/2"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Text": "NVIDIA GeForce RTX 4070 Ti",
+          "Children": [
+            {
+              "Text": "Temperatures",
+              "Children": [
+                {
+                  "Text": "GPU Core",
+                  "Value": "122 °F",
+                  "SensorId": "/gpu-nvidia/0/temperature/0"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

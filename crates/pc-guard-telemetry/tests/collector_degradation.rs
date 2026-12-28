@@ -12,7 +12,7 @@ use pc_guard_telemetry::{
 
 const LHM_FIXTURE: &str = include_str!("fixtures/lhm_data.json");
 
-fn spawn_lhm_http_server() -> String {
+fn spawn_http_server(body: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("deve abrir porta local");
     let addr = listener.local_addr().expect("endereço local");
     thread::spawn(move || {
@@ -22,14 +22,18 @@ fn spawn_lhm_http_server() -> String {
             let _ = stream.read(&mut buf);
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                LHM_FIXTURE.len(),
-                LHM_FIXTURE
+                body.len(),
+                body
             );
             let _ = stream.write_all(response.as_bytes());
             let _ = stream.flush();
         }
     });
     format!("http://{addr}/data.json")
+}
+
+fn spawn_lhm_http_server() -> String {
+    spawn_http_server(LHM_FIXTURE)
 }
 
 fn offline_lhm_endpoint() -> String {
@@ -179,4 +183,36 @@ fn both_sources_unavailable_reports_both_and_samples_empty_telemetry() {
     assert_eq!(telemetry.cpu_temp_c, None);
     assert_eq!(telemetry.gpu_temp_c, None);
     assert!(telemetry.fan_rpms.is_empty());
+}
+
+#[test]
+fn invalid_lhm_payload_marks_source_unavailable_and_keeps_nvml() {
+    let endpoint = spawn_http_server("{}");
+    let collector = collector_with_lhm(endpoint, MockNvml::ok(65.0));
+
+    let snapshot = collector.sample_snapshot();
+
+    assert!(snapshot.is_source_unavailable(TelemetrySourceKind::LibreHardwareMonitor));
+    assert!(!snapshot.is_source_unavailable(TelemetrySourceKind::Nvml));
+    assert_eq!(snapshot.telemetry.cpu_temp_c, None);
+    assert_eq!(snapshot.telemetry.gpu_temp_c, Some(65.0));
+    assert!(snapshot.telemetry.fan_rpms.is_empty());
+}
+
+#[test]
+fn snapshot_timestamp_is_filled_with_utc_now_on_sample() {
+    let endpoint = spawn_lhm_http_server();
+    let collector = collector_with_lhm(endpoint, MockNvml::ok(60.0));
+
+    let before = chrono::Utc::now();
+    let snapshot = collector.sample_snapshot();
+    let after = chrono::Utc::now();
+
+    assert!(
+        snapshot.timestamp >= before && snapshot.timestamp <= after,
+        "timestamp {} deveria estar entre {} e {}",
+        snapshot.timestamp,
+        before,
+        after
+    );
 }

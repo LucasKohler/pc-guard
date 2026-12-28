@@ -1,6 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use pc_guard_core::ports::{Telemetry, TelemetrySource};
 
 use crate::error::TelemetryError;
@@ -36,6 +37,7 @@ pub struct UnavailableSource {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TelemetrySnapshot {
+    pub timestamp: DateTime<Utc>,
     pub telemetry: Telemetry,
     pub unavailable_sources: Vec<UnavailableSource>,
 }
@@ -43,6 +45,7 @@ pub struct TelemetrySnapshot {
 impl Default for TelemetrySnapshot {
     fn default() -> Self {
         Self {
+            timestamp: Utc::now(),
             telemetry: Telemetry {
                 cpu_temp_c: None,
                 gpu_temp_c: None,
