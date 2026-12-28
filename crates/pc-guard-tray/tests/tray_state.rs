@@ -4,13 +4,17 @@ use serde_json::{json, Value};
 
 struct FakeService {
     online: bool,
-    status: Value,
+    status: Option<Value>,
     profiles: Vec<String>,
     received: Vec<IpcCommand>,
 }
 
 impl FakeService {
     fn new(status: Value, profiles: &[&str]) -> Self {
+        Self::with_status_payload(Some(status), profiles)
+    }
+
+    fn with_status_payload(status: Option<Value>, profiles: &[&str]) -> Self {
         Self {
             online: true,
             status,
@@ -40,7 +44,7 @@ impl IpcTransport for FakeService {
         }
         self.received.push(request.command.clone());
         let payload = match &request.command {
-            IpcCommand::GetStatus => Some(self.status.clone()),
+            IpcCommand::GetStatus => self.status.clone(),
             IpcCommand::ListProfiles => Some(json!({ "profiles": self.profiles })),
             IpcCommand::ApplyProfile { name, dry_run } => {
                 Some(json!({ "profile": name, "dry_run": dry_run }))
@@ -131,7 +135,7 @@ fn menu_perfis_marca_ativo_e_atualiza_quando_lista_ou_ativo_mudam() {
     assert_eq!(checked, vec!["jogo"]);
 
     // O daemon troca o perfil ativo e a lista de perfis.
-    service.status = status("ok", 50.0, 45.0, Some("trabalho"));
+    service.status = Some(status("ok", 50.0, 45.0, Some("trabalho")));
     service.profiles = vec![
         "dev-pessoal".to_string(),
         "parsec".to_string(),
@@ -268,4 +272,114 @@ fn servico_offline_vira_desconectado_e_reconecta_sozinho_sem_erro_fatal() {
         .map(|item| item.name.as_str())
         .collect();
     assert_eq!(checked, vec!["trabalho"]);
+}
+
+#[test]
+fn perfis_com_espaco_preservam_ids_distintos_e_clique_seleciona_nome_exato() {
+    let mut tray = TrayController::new();
+    let mut service = FakeService::new(
+        status("ok", 50.0, 45.0, Some("jogo ")),
+        &["jogo", "jogo "],
+    );
+    assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
+
+    let view = tray.view();
+    let names: Vec<&str> = view.menu.profiles.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names, vec!["jogo", "jogo "]);
+    let ids: Vec<&str> = view.menu.profiles.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids, vec!["profile:jogo", "profile:jogo "]);
+    let checked: Vec<&str> = view
+        .menu
+        .profiles
+        .iter()
+        .filter(|item| item.checked)
+        .map(|item| item.name.as_str())
+        .collect();
+    assert_eq!(checked, vec!["jogo "]);
+
+    let outcome = tray
+        .click(&mut service, "profile:jogo ")
+        .expect("ação de menu");
+    assert_eq!(
+        outcome,
+        ActionOutcome::CommandSent(IpcCommand::ApplyProfile {
+            name: "jogo ".to_string(),
+            dry_run: false,
+        })
+    );
+    let outcome = tray
+        .click(&mut service, "profile:jogo")
+        .expect("ação de menu");
+    assert_eq!(
+        outcome,
+        ActionOutcome::CommandSent(IpcCommand::ApplyProfile {
+            name: "jogo".to_string(),
+            dry_run: false,
+        })
+    );
+    assert_eq!(
+        service.commands(),
+        vec![
+            IpcCommand::ApplyProfile {
+                name: "jogo ".to_string(),
+                dry_run: false,
+            },
+            IpcCommand::ApplyProfile {
+                name: "jogo".to_string(),
+                dry_run: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn get_status_sem_payload_transita_para_desconectado_com_acoes_desabilitadas() {
+    let mut tray = TrayController::new();
+    let mut service = FakeService::new(
+        status("ok", 50.0, 45.0, Some("jogo")),
+        &["jogo", "trabalho"],
+    );
+    assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
+
+    service.status = None;
+    service.received.clear();
+    assert_eq!(tray.poll(&mut service), PollOutcome::Disconnected);
+
+    let view = tray.view();
+    assert!(
+        view.tooltip.contains("Desconectado"),
+        "tooltip deveria indicar desconectado: {:?}",
+        view.tooltip
+    );
+    assert!(!view.menu.reload.enabled, "recarregar deveria estar desabilitado");
+    assert!(!view.menu.revert.enabled, "reverter deveria estar desabilitado");
+    assert_eq!(view.menu.profiles.len(), 2);
+    assert!(view.menu.profiles.iter().all(|item| !item.enabled));
+    assert_eq!(service.received, vec![IpcCommand::GetStatus]);
+}
+
+#[test]
+fn get_status_sem_campo_de_saude_transita_para_desconectado_com_acoes_desabilitadas() {
+    let mut tray = TrayController::new();
+    let mut service = FakeService::new(
+        status("ok", 50.0, 45.0, Some("jogo")),
+        &["jogo", "trabalho"],
+    );
+    assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
+
+    service.status = Some(json!({"cpu_temp_c": 50.0, "gpu_temp_c": 45.0}));
+    service.received.clear();
+    assert_eq!(tray.poll(&mut service), PollOutcome::Disconnected);
+
+    let view = tray.view();
+    assert!(
+        view.tooltip.contains("Desconectado"),
+        "tooltip deveria indicar desconectado: {:?}",
+        view.tooltip
+    );
+    assert!(!view.menu.reload.enabled, "recarregar deveria estar desabilitado");
+    assert!(!view.menu.revert.enabled, "reverter deveria estar desabilitado");
+    assert_eq!(view.menu.profiles.len(), 2);
+    assert!(view.menu.profiles.iter().all(|item| !item.enabled));
+    assert_eq!(service.received, vec![IpcCommand::GetStatus]);
 }

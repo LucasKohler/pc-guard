@@ -4,6 +4,7 @@ pub mod menu;
 pub mod state;
 pub mod transport;
 
+pub use menu::NativeTrayMenu;
 pub use state::{
     ActionOutcome, Health, MenuAction, MenuEntry, MenuModel, PollOutcome, ProfileMenuItem,
     StatusReport, TrayController, TrayState, TrayView,

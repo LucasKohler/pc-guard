@@ -52,15 +52,20 @@ impl StatusReport {
     /// Aceita o payload canônico `{"status": "ok|alerta|...", "cpu_temp_c": ..,
     /// "gpu_temp_c": .., "active_profile": ..}` e variações de chaves comuns
     /// (`health`, `temperatures`, `thermal`).
-    pub fn from_payload(payload: Option<&Value>) -> Self {
+    ///
+    /// Payload ausente, não-objeto ou sem campo de saúde reconhecível é erro:
+    /// o chamador não deve tratar a resposta como saudável.
+    pub fn from_payload(payload: Option<&Value>) -> Result<Self, String> {
         let Some(value) = payload else {
-            return Self::default();
+            return Err("GetStatus retornou sem payload".to_string());
         };
         if !value.is_object() {
-            return Self::default();
+            return Err("payload de GetStatus não é um objeto".to_string());
         }
+        let Some(health) = health_in(value, 0) else {
+            return Err("payload de GetStatus sem campo de saúde reconhecível".to_string());
+        };
 
-        let health = parse_health(value);
         let cpu_temp_c = find_temperature(value, &["cpu_temp_c", "cpu_temp", "cpu_c", "cpu"]);
         let gpu_temp_c = find_temperature(value, &["gpu_temp_c", "gpu_temp", "gpu_c", "gpu"]);
         let active_profile = find_active_profile(value);
@@ -70,18 +75,14 @@ impl StatusReport {
             .or_else(|| has_previous_snapshot(value))
             .unwrap_or(active_profile.is_some());
 
-        Self {
+        Ok(Self {
             health,
             cpu_temp_c,
             gpu_temp_c,
             active_profile,
             can_revert,
-        }
+        })
     }
-}
-
-fn parse_health(value: &Value) -> Health {
-    health_in(value, 0).unwrap_or(Health::Ok)
 }
 
 fn health_in(value: &Value, depth: u8) -> Option<Health> {
@@ -191,9 +192,8 @@ fn profile_in(value: &Value) -> Option<String> {
         let Some(raw) = value.get(key).and_then(Value::as_str) else {
             continue;
         };
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
+        if !raw.is_empty() {
+            return Some(raw.to_string());
         }
     }
     None
@@ -230,17 +230,15 @@ fn parse_profiles(payload: Option<&Value>) -> Vec<String> {
         .iter()
         .filter_map(|item| match item {
             Value::String(name) => {
-                let trimmed = name.trim();
-                if trimmed.is_empty() {
+                if name.is_empty() {
                     None
                 } else {
-                    Some(trimmed.to_string())
+                    Some(name.clone())
                 }
             }
             Value::Object(map) => map
                 .get("name")
                 .and_then(Value::as_str)
-                .map(str::trim)
                 .filter(|name| !name.is_empty())
                 .map(str::to_string),
             _ => None,
@@ -500,7 +498,13 @@ impl TrayController {
             self.state.mark_disconnected(Some(message));
             return PollOutcome::Disconnected;
         }
-        let report = StatusReport::from_payload(status_response.payload.as_ref());
+        let report = match StatusReport::from_payload(status_response.payload.as_ref()) {
+            Ok(report) => report,
+            Err(message) => {
+                self.state.mark_disconnected(Some(message));
+                return PollOutcome::Disconnected;
+            }
+        };
 
         let profiles_request = self.next_request(IpcCommand::ListProfiles);
         let profiles_response = match transport.send(profiles_request) {

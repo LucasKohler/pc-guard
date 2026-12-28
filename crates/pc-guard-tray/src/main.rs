@@ -1,10 +1,13 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use pc_guard_core::AppConfig;
-use pc_guard_tray::menu::build_native_menu;
+use pc_guard_tray::menu::NativeTrayMenu;
 use pc_guard_tray::state::{Health, MenuAction, TrayController, TrayView};
 use pc_guard_tray::transport::PipeTransport;
 use tray_icon::menu::MenuEvent;
@@ -28,7 +31,8 @@ fn main() {
     let config_path = config_file_path();
 
     let initial_view = TrayController::new().view();
-    let tray_icon = match create_tray_icon(&initial_view) {
+    let mut native_menu = NativeTrayMenu::new(&initial_view.menu);
+    let tray_icon = match create_tray_icon(&initial_view, &native_menu) {
         Ok(icon) => icon,
         Err(err) => {
             eprintln!("pc-guard-tray: falha ao criar o ícone de bandeja: {err}");
@@ -37,10 +41,13 @@ fn main() {
     };
     let mut rendered_view = initial_view.clone();
     let mut rendered_health = initial_view.health;
+    let mut force_menu_sync = false;
 
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let worker_stop = Arc::clone(&stop_flag);
     let (event_tx, event_rx) = mpsc::channel::<WorkerEvent>();
     let (request_tx, request_rx) = mpsc::channel::<WorkerRequest>();
-    let worker = thread::spawn(move || run_worker(request_rx, event_tx, pipe_name));
+    let worker = thread::spawn(move || run_worker(request_rx, event_tx, pipe_name, worker_stop));
 
     let menu_channel = MenuEvent::receiver();
     unsafe {
@@ -58,9 +65,10 @@ fn main() {
 
             while let Ok(event) = event_rx.try_recv() {
                 let WorkerEvent::View(view) = event;
-                if *view != rendered_view {
-                    render_view(&tray_icon, &view, &mut rendered_health);
+                if *view != rendered_view || force_menu_sync {
+                    render_view(&tray_icon, &mut native_menu, &view, &mut rendered_health);
                     rendered_view = *view;
+                    force_menu_sync = false;
                 }
             }
 
@@ -71,10 +79,17 @@ fn main() {
                 match action {
                     MenuAction::OpenConfig => open_config_file(&config_path),
                     MenuAction::Exit => {
+                        stop_flag.store(true, Ordering::SeqCst);
+                        let _ = request_tx.send(WorkerRequest::Stop);
                         running = false;
                         windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
                     }
                     other => {
+                        if matches!(other, MenuAction::SelectProfile(_)) {
+                            // O CheckMenuItem nativo alterna no clique; força sync no
+                            // próximo estado mesmo que o poll devolva a mesma TrayView.
+                            force_menu_sync = true;
+                        }
                         let _ = request_tx.send(WorkerRequest::Action(other));
                     }
                 }
@@ -86,16 +101,24 @@ fn main() {
         }
     }
 
+    stop_flag.store(true, Ordering::SeqCst);
     let _ = request_tx.send(WorkerRequest::Stop);
-    let _ = worker.join();
+    // Remove o ícone da bandeja antes de sair. Não bloqueia em worker.join():
+    // uma chamada IPC em voo pode estar esperando o timeout de 2s.
     drop(tray_icon);
+    drop(worker);
 }
 
 fn run_worker(
     requests: Receiver<WorkerRequest>,
     events: Sender<WorkerEvent>,
     pipe_name: String,
+    stop_flag: Arc<AtomicBool>,
 ) {
+    if stop_flag.load(Ordering::SeqCst) {
+        return;
+    }
+
     let mut controller = TrayController::new();
     let mut transport = match PipeTransport::new(pipe_name) {
         Ok(transport) => transport,
@@ -105,14 +128,20 @@ fn run_worker(
         }
     };
 
-    poll_and_publish(&mut controller, &mut transport, &events);
+    if stop_flag.load(Ordering::SeqCst) {
+        return;
+    }
+    poll_and_publish(&mut controller, &mut transport, &events, &stop_flag);
     let mut last_poll = Instant::now();
 
-    loop {
+    while !stop_flag.load(Ordering::SeqCst) {
         let timeout = POLL_INTERVAL.saturating_sub(last_poll.elapsed());
         match requests.recv_timeout(timeout) {
             Ok(WorkerRequest::Stop) => break,
             Ok(WorkerRequest::Action(action)) => {
+                if stop_flag.load(Ordering::SeqCst) {
+                    break;
+                }
                 let sends_ipc = matches!(
                     action,
                     MenuAction::SelectProfile(_)
@@ -121,9 +150,15 @@ fn run_worker(
                 );
                 if sends_ipc {
                     let _ = controller.handle_action(&mut transport, action);
+                    if stop_flag.load(Ordering::SeqCst) {
+                        break;
+                    }
                     publish(&events, &controller);
+                    if stop_flag.load(Ordering::SeqCst) {
+                        break;
+                    }
                     // Refresca logo após o comando para a bandeja refletir o estado real.
-                    poll_and_publish(&mut controller, &mut transport, &events);
+                    poll_and_publish(&mut controller, &mut transport, &events, &stop_flag);
                     last_poll = Instant::now();
                 }
             }
@@ -131,8 +166,11 @@ fn run_worker(
             Err(RecvTimeoutError::Disconnected) => break,
         }
 
+        if stop_flag.load(Ordering::SeqCst) {
+            break;
+        }
         if last_poll.elapsed() >= POLL_INTERVAL {
-            poll_and_publish(&mut controller, &mut transport, &events);
+            poll_and_publish(&mut controller, &mut transport, &events, &stop_flag);
             last_poll = Instant::now();
         }
     }
@@ -142,8 +180,15 @@ fn poll_and_publish(
     controller: &mut TrayController,
     transport: &mut PipeTransport,
     events: &Sender<WorkerEvent>,
+    stop_flag: &AtomicBool,
 ) {
+    if stop_flag.load(Ordering::SeqCst) {
+        return;
+    }
     let _ = controller.poll(transport);
+    if stop_flag.load(Ordering::SeqCst) {
+        return;
+    }
     publish(events, controller);
 }
 
@@ -151,12 +196,16 @@ fn publish(events: &Sender<WorkerEvent>, controller: &TrayController) {
     let _ = events.send(WorkerEvent::View(Box::new(controller.view())));
 }
 
-fn render_view(tray_icon: &TrayIcon, view: &TrayView, rendered_health: &mut Health) {
+fn render_view(
+    tray_icon: &TrayIcon,
+    native_menu: &mut NativeTrayMenu,
+    view: &TrayView,
+    rendered_health: &mut Health,
+) {
     if let Err(err) = tray_icon.set_tooltip(Some(view.tooltip.as_str())) {
         eprintln!("pc-guard-tray: falha ao atualizar tooltip: {err}");
     }
-    let menu = build_native_menu(&view.menu);
-    tray_icon.set_menu(Some(Box::new(menu)));
+    native_menu.sync(&view.menu);
     if view.health != *rendered_health {
         match tray_icon.set_icon(Some(health_icon(view.health))) {
             Ok(()) => *rendered_health = view.health,
@@ -165,10 +214,12 @@ fn render_view(tray_icon: &TrayIcon, view: &TrayView, rendered_health: &mut Heal
     }
 }
 
-fn create_tray_icon(view: &TrayView) -> Result<TrayIcon, tray_icon::Error> {
-    let menu = build_native_menu(&view.menu);
+fn create_tray_icon(
+    view: &TrayView,
+    native_menu: &NativeTrayMenu,
+) -> Result<TrayIcon, tray_icon::Error> {
     TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
+        .with_menu(Box::new(native_menu.menu().clone()))
         .with_tooltip(view.tooltip.as_str())
         .with_icon(health_icon(view.health))
         .build()
@@ -207,10 +258,13 @@ fn config_file_path() -> PathBuf {
             return PathBuf::from(path);
         }
     }
-    if let Some(project) = directories::ProjectDirs::from("", "", "pc-guard") {
-        return project.config_dir().join("config.toml");
-    }
-    PathBuf::from("config.toml")
+    let program_data = std::env::var("PROGRAMDATA")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| r"C:\ProgramData".to_string());
+    PathBuf::from(program_data)
+        .join("pc-guard")
+        .join("config.toml")
 }
 
 fn open_config_file(path: &Path) {
@@ -219,12 +273,30 @@ fn open_config_file(path: &Path) {
             let _ = std::fs::create_dir_all(parent);
         }
     }
-    if !path.exists() {
-        if let Ok(default_toml) = AppConfig::default_starter().to_toml_string() {
-            let _ = std::fs::write(path, default_toml);
-        }
+
+    // `create_new` evita sobrescrever um config.toml criado por outro processo.
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => match AppConfig::default_starter().to_toml_string() {
+            Ok(default_toml) => {
+                if let Err(err) = file.write_all(default_toml.as_bytes()) {
+                    eprintln!("pc-guard-tray: falha ao escrever config padrão: {err}");
+                }
+            }
+            Err(err) => eprintln!("pc-guard-tray: falha ao gerar config padrão: {err}"),
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(err) => eprintln!("pc-guard-tray: falha ao criar arquivo de configuração: {err}"),
     }
-    if let Err(err) = std::process::Command::new("notepad").arg(path).spawn() {
+
+    if let Err(err) = std::process::Command::new("cmd")
+        .args(["/C", "start", ""])
+        .arg(path)
+        .spawn()
+    {
         eprintln!("pc-guard-tray: falha ao abrir arquivo de configuração: {err}");
     }
 }
