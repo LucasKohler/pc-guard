@@ -64,7 +64,7 @@
 
 ## Onda 4
 
-- [ ] 4.1 [worker] Implementar binário do serviço Windows `pc-guard-service` (`crates/pc-guard-service`) usando `windows-service` e flag `--console`, compondo `power`, `telemetry`, `notify`, `profiles` e servidor `ipc` com encerramento limpo e recarga de configuração; atualizar `README.md` com instruções de build, configuração, instalação do serviço e autostart da bandeja.
+- [x] 4.1 [worker] Implementar binário do serviço Windows `pc-guard-service` (`crates/pc-guard-service`) usando `windows-service` e flag `--console`, compondo `power`, `telemetry`, `notify`, `profiles` e servidor `ipc` com encerramento limpo e recarga de configuração; atualizar `README.md` com instruções de build, configuração, instalação do serviço e autostart da bandeja.
   - ALVOS: `crates/pc-guard-service/**`, `README.md`
   - DEPENDE DE: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6
   - VALIDADOR: `cargo test`
