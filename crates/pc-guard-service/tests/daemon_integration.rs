@@ -9,11 +9,12 @@ use chrono::Utc;
 use pc_guard_core::config::{AppConfig, AppLaunch, DisplayTarget, ProfileConfig};
 use pc_guard_core::ports::{Alert, AlertSink, PowerEvent, Telemetry, TelemetrySource};
 use pc_guard_core::protocol::{IpcCommand, IpcRequest, IpcResponse};
+use pc_guard_core::state::State;
 use pc_guard_ipc::{connect_named_pipe, IpcClient};
 use pc_guard_profiles::{DisplayBackend, DisplayMode, PowerBackend, ProcessBackend};
 use pc_guard_service::{
-    alert_queue_path_for, state_path_for, Clock, Daemon, DaemonDependencies, DaemonOptions,
-    FixedAlertSinkFactory, PowerMonitor, ShutdownHandle,
+    alert_queue_path_for, state_path_for, AlertSinkFactory, Clock, Daemon, DaemonDependencies,
+    DaemonOptions, FixedAlertSinkFactory, ManagedAlertSink, PowerMonitor, ShutdownHandle,
 };
 use tempfile::TempDir;
 use tokio::net::windows::named_pipe::NamedPipeClient;
@@ -126,6 +127,42 @@ impl AlertSink for RecordingAlerts {
     }
 }
 
+struct DrainingAlerts {
+    alerts: Mutex<Vec<Alert>>,
+    drain_calls: AtomicUsize,
+}
+
+impl DrainingAlerts {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            alerts: Mutex::new(Vec::new()),
+            drain_calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.alerts.lock().unwrap().len()
+    }
+
+    fn drain_calls(&self) -> usize {
+        self.drain_calls.load(Ordering::SeqCst)
+    }
+}
+
+impl AlertSink for DrainingAlerts {
+    fn send(&self, alert: &Alert) -> anyhow::Result<()> {
+        self.alerts.lock().unwrap().push(alert.clone());
+        Ok(())
+    }
+}
+
+impl ManagedAlertSink for DrainingAlerts {
+    fn drain_queue(&self) -> anyhow::Result<usize> {
+        self.drain_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(0)
+    }
+}
+
 /// Relógio controlado: cada leitura avança um segundo, permitindo testar
 /// sustain e histerese sem esperar segundos reais.
 struct StepClock {
@@ -149,13 +186,25 @@ impl Clock for StepClock {
 
 struct ScriptedTelemetry {
     queued: Mutex<VecDeque<Telemetry>>,
+    last: Mutex<Option<Telemetry>>,
+    repeat_last: bool,
     calls: AtomicUsize,
 }
 
 impl ScriptedTelemetry {
     fn new(samples: Vec<Telemetry>) -> Self {
+        Self::with_repeat(samples, false)
+    }
+
+    fn repeating_last(samples: Vec<Telemetry>) -> Self {
+        Self::with_repeat(samples, true)
+    }
+
+    fn with_repeat(samples: Vec<Telemetry>, repeat_last: bool) -> Self {
         Self {
             queued: Mutex::new(samples.into()),
+            last: Mutex::new(None),
+            repeat_last,
             calls: AtomicUsize::new(0),
         }
     }
@@ -168,12 +217,79 @@ impl ScriptedTelemetry {
 impl TelemetrySource for ScriptedTelemetry {
     fn sample(&self) -> anyhow::Result<Telemetry> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let next = self.queued.lock().unwrap().pop_front();
-        Ok(next.unwrap_or(Telemetry {
+        let popped = self.queued.lock().unwrap().pop_front();
+        if let Some(sample) = popped {
+            *self.last.lock().unwrap() = Some(sample.clone());
+            return Ok(sample);
+        }
+        if self.repeat_last {
+            if let Some(last) = self.last.lock().unwrap().clone() {
+                return Ok(last);
+            }
+        }
+        Ok(Telemetry {
             cpu_temp_c: Some(52.5),
             gpu_temp_c: Some(48.0),
             fan_rpms: vec![1200],
-        }))
+        })
+    }
+}
+
+struct FailingTelemetry {
+    calls: AtomicUsize,
+}
+
+impl FailingTelemetry {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl TelemetrySource for FailingTelemetry {
+    fn sample(&self) -> anyhow::Result<Telemetry> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        anyhow::bail!("LHM offline no teste")
+    }
+}
+
+struct StatusAlerts {
+    pending: usize,
+    reason: Option<&'static str>,
+}
+
+impl StatusAlerts {
+    fn new(pending: usize, reason: Option<&'static str>) -> Arc<Self> {
+        Arc::new(Self { pending, reason })
+    }
+}
+
+impl AlertSink for StatusAlerts {
+    fn send(&self, _alert: &Alert) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+impl ManagedAlertSink for StatusAlerts {
+    fn pending_alerts(&self) -> usize {
+        self.pending
+    }
+
+    fn degraded_reason(&self) -> Option<String> {
+        self.reason.map(str::to_string)
+    }
+}
+
+struct FixedClock(Duration);
+
+impl Clock for FixedClock {
+    fn now(&self) -> Duration {
+        self.0
     }
 }
 
@@ -393,8 +509,8 @@ fn mock_backends() -> MockBackends {
     }
 }
 
-fn dependencies(
-    alerts: Arc<RecordingAlerts>,
+fn dependencies_with_alerts(
+    alerts: Arc<dyn AlertSinkFactory>,
     telemetry: Arc<ScriptedTelemetry>,
     power: Arc<ScriptedPower>,
     clock: Arc<dyn Clock>,
@@ -403,13 +519,27 @@ fn dependencies(
     let deps = DaemonDependencies {
         power,
         telemetry,
-        alerts: Arc::new(FixedAlertSinkFactory::new(alerts)),
+        alerts,
         power_backend: backends.power.clone(),
         display_backend: backends.display.clone(),
         process_backend: backends.process.clone(),
         clock,
     };
     (deps, backends)
+}
+
+fn dependencies(
+    alerts: Arc<RecordingAlerts>,
+    telemetry: Arc<ScriptedTelemetry>,
+    power: Arc<ScriptedPower>,
+    clock: Arc<dyn Clock>,
+) -> (DaemonDependencies, MockBackends) {
+    dependencies_with_alerts(
+        Arc::new(FixedAlertSinkFactory::new(alerts)),
+        telemetry,
+        power,
+        clock,
+    )
 }
 
 struct RunningDaemon {
@@ -422,13 +552,40 @@ struct RunningDaemon {
 
 impl RunningDaemon {
     async fn start(cfg: &AppConfig, deps: DaemonDependencies) -> Self {
+        Self::start_internal(cfg, deps, None, false).await
+    }
+
+    async fn start_with_state(
+        cfg: &AppConfig,
+        deps: DaemonDependencies,
+        state: State,
+        readonly_state: bool,
+    ) -> Self {
+        Self::start_internal(cfg, deps, Some(state), readonly_state).await
+    }
+
+    async fn start_internal(
+        cfg: &AppConfig,
+        deps: DaemonDependencies,
+        initial_state: Option<State>,
+        readonly_state: bool,
+    ) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let config_path = dir.path().join("config.toml");
         write_config(&config_path, cfg);
+        if let Some(state) = initial_state {
+            let state_path = state_path_for(&config_path);
+            let raw = serde_json::to_vec_pretty(&state).expect("serializar state inicial");
+            fs::write(&state_path, raw).expect("escrever state inicial");
+            if readonly_state {
+                set_state_readonly(&state_path, true);
+            }
+        }
         let pipe = unique_pipe("test");
         let options = DaemonOptions {
             config_path: config_path.clone(),
             pipe_name: pipe.clone(),
+            allowed_user_sid: None,
         };
         let daemon = Daemon::new(options, deps).expect("criar daemon");
         let shutdown = daemon.shutdown_handle();
@@ -516,6 +673,30 @@ where
         }
         if Instant::now() >= deadline {
             panic!("timeout aguardando {description}");
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn wait_for_status<F>(
+    client: &mut IpcClient<NamedPipeClient>,
+    timeout: Duration,
+    description: &str,
+    predicate: F,
+) -> serde_json::Value
+where
+    F: Fn(&serde_json::Value) -> bool,
+{
+    let deadline = Instant::now() + timeout;
+    loop {
+        let response = send_command(client, IpcCommand::GetStatus).await;
+        assert!(response.ok, "GetStatus deveria responder ok: {response:?}");
+        let payload = response.payload.expect("GetStatus deve ter payload");
+        if predicate(&payload) {
+            return payload;
+        }
+        if Instant::now() >= deadline {
+            panic!("timeout aguardando {description}; último payload: {payload}");
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -699,17 +880,14 @@ async fn ipc_get_status_reports_health_and_temperatures() {
     );
 
     let running = RunningDaemon::start(&cfg, deps).await;
-    wait_until(
-        || telemetry.calls() >= 1,
+    let mut client = connect_pipe(&running.pipe).await;
+    let payload = wait_for_status(
+        &mut client,
         Duration::from_secs(3),
-        "primeira amostra de telemetria",
+        "GetStatus com cpu_temp_c preenchido",
+        |payload| payload["cpu_temp_c"].as_f64().is_some(),
     )
     .await;
-
-    let mut client = connect_pipe(&running.pipe).await;
-    let response = send_command(&mut client, IpcCommand::GetStatus).await;
-    assert!(response.ok, "GetStatus deveria responder ok: {response:?}");
-    let payload = response.payload.expect("GetStatus deve ter payload");
     assert_eq!(payload["status"], "ok", "status inicial: {payload}");
     assert_eq!(payload["cpu_temp_c"], 52.5, "CPU reportada: {payload}");
     assert_eq!(payload["gpu_temp_c"], 48.0, "GPU reportada: {payload}");
@@ -718,6 +896,12 @@ async fn ipc_get_status_reports_health_and_temperatures() {
         "sem perfil aplicado: {payload}"
     );
     assert_eq!(payload["can_revert"], false, "sem snapshot: {payload}");
+    assert!(
+        payload["uptime_secs"].is_u64(),
+        "uptime_secs deve existir: {payload}"
+    );
+    assert_eq!(payload["pending_alerts"], 0, "fila vazia: {payload}");
+    assert_eq!(payload["degraded_sources"], serde_json::json!([]), "sem degradação: {payload}");
 
     running.stop().await.expect("shutdown limpo");
 }
@@ -949,4 +1133,316 @@ fn auxiliar_paths_ficam_no_diretorio_da_config() {
         alert_queue_path_for(relative),
         PathBuf::from("alert-queue.json")
     );
+}
+
+fn set_state_readonly(path: &Path, readonly: bool) {
+    let mut permissions = fs::metadata(path)
+        .expect("metadados do state")
+        .permissions();
+    permissions.set_readonly(readonly);
+    fs::set_permissions(path, permissions).expect("alterar permissão do state");
+}
+
+fn state_cursor(path: &Path) -> Option<u64> {
+    let raw = fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    value["last_power_record_id"].as_u64()
+}
+
+#[tokio::test]
+async fn power_loop_drena_fila_offline_no_inicio_e_periodicamente() {
+    let cfg = base_config();
+    let alerts = DrainingAlerts::new();
+    let telemetry = Arc::new(ScriptedTelemetry::new(vec![]));
+    let power = Arc::new(ScriptedPower::new(vec![]));
+    let (deps, _backends) = dependencies_with_alerts(
+        Arc::new(FixedAlertSinkFactory::from_managed(alerts.clone())),
+        telemetry,
+        power,
+        Arc::new(StepClock::stepping_one_second()),
+    );
+
+    let running = RunningDaemon::start(&cfg, deps).await;
+    wait_until(
+        || alerts.drain_calls() >= 1,
+        Duration::from_secs(2),
+        "drenagem inicial da fila offline",
+    )
+    .await;
+    wait_until(
+        || alerts.drain_calls() >= 2,
+        Duration::from_secs(3),
+        "drenagem periódica da fila offline",
+    )
+    .await;
+
+    running.stop().await.expect("shutdown limpo");
+}
+
+#[tokio::test]
+async fn cursor_de_energia_em_memoria_evita_realerta_e_persiste_apos_falha_transitoria() {
+    let cfg = base_config();
+    let alerts = DrainingAlerts::new();
+    let telemetry = Arc::new(ScriptedTelemetry::new(vec![]));
+    let power = Arc::new(ScriptedPower::new(vec![power_event(
+        11,
+        41,
+        "queda durante falha transitória do state.json",
+    )]));
+    let (deps, _backends) = dependencies_with_alerts(
+        Arc::new(FixedAlertSinkFactory::from_managed(alerts.clone())),
+        telemetry,
+        power.clone(),
+        Arc::new(StepClock::stepping_one_second()),
+    );
+    let initial_state = State {
+        last_power_record_id: Some(10),
+        ..State::default()
+    };
+
+    let running =
+        RunningDaemon::start_with_state(&cfg, deps, initial_state, true).await;
+    let state_path = state_path_for(&running.config_path);
+
+    wait_until(
+        || alerts.len() >= 1,
+        Duration::from_secs(3),
+        "primeiro alerta de energia",
+    )
+    .await;
+    wait_until(
+        || power.acknowledged() == 11,
+        Duration::from_secs(3),
+        "acknowledge imediato mesmo com falha ao gravar state.json",
+    )
+    .await;
+    wait_until(
+        || power.polls() >= 2,
+        Duration::from_secs(3),
+        "ciclo seguinte com state.json ainda somente leitura",
+    )
+    .await;
+    assert_eq!(
+        state_cursor(&state_path),
+        Some(10),
+        "a gravação do cursor deve ter falhado enquanto state.json está somente leitura"
+    );
+    assert_eq!(
+        alerts.len(),
+        1,
+        "cursor em memória deve impedir alerta duplicado durante a falha de gravação"
+    );
+
+    set_state_readonly(&state_path, false);
+    wait_until(
+        || state_cursor(&state_path) == Some(11),
+        Duration::from_secs(4),
+        "persistência do cursor pendente após o state.json voltar a ser gravável",
+    )
+    .await;
+    assert_eq!(
+        alerts.len(),
+        1,
+        "retentativa de persistência não pode reenviar o alerta já entregue"
+    );
+
+    running.stop().await.expect("shutdown limpo");
+}
+
+#[tokio::test]
+async fn renumeracao_do_canal_reinicia_cursor_e_entrega_eventos_novos() {
+    let cfg = base_config();
+    let alerts = DrainingAlerts::new();
+    let telemetry = Arc::new(ScriptedTelemetry::new(vec![]));
+    let power = Arc::new(ScriptedPower::new(vec![
+        power_event(5, 6008, "evento após limpar o canal System"),
+        power_event(6, 41, "reinício após renumeração"),
+    ]));
+    let (deps, _backends) = dependencies_with_alerts(
+        Arc::new(FixedAlertSinkFactory::from_managed(alerts.clone())),
+        telemetry,
+        power.clone(),
+        Arc::new(StepClock::stepping_one_second()),
+    );
+    let initial_state = State {
+        last_power_record_id: Some(182400),
+        ..State::default()
+    };
+
+    let running =
+        RunningDaemon::start_with_state(&cfg, deps, initial_state, false).await;
+    let state_path = state_path_for(&running.config_path);
+
+    wait_until(
+        || alerts.len() >= 2,
+        Duration::from_secs(3),
+        "dois alertas após renumeração",
+    )
+    .await;
+    wait_until(
+        || power.acknowledged() == 6,
+        Duration::from_secs(3),
+        "acknowledge dos novos registros renumerados",
+    )
+    .await;
+    wait_until(
+        || state_cursor(&state_path) == Some(6),
+        Duration::from_secs(3),
+        "cursor persistido deve regredir para a nova numeração",
+    )
+    .await;
+    wait_until(
+        || power.polls() >= 2,
+        Duration::from_secs(3),
+        "ciclo seguinte após renumeração",
+    )
+    .await;
+    assert_eq!(
+        alerts.len(),
+        2,
+        "eventos renumerados não podem ser descartados como duplicados nem realertar"
+    );
+
+    running.stop().await.expect("shutdown limpo");
+}
+
+#[tokio::test]
+async fn reload_de_perfil_preserva_cooldown_termico_sem_alerta_duplicado() {
+    let mut cfg = base_config();
+    cfg.thermal.refresh_hz = 50;
+    let alerts = RecordingAlerts::new();
+    let telemetry = Arc::new(ScriptedTelemetry::repeating_last(vec![
+        telemetry_sample(Some(85.0), Some(40.0)),
+        telemetry_sample(Some(85.0), Some(40.0)),
+        telemetry_sample(Some(85.0), Some(40.0)),
+        telemetry_sample(Some(75.0), Some(40.0)),
+        telemetry_sample(Some(85.0), Some(40.0)),
+    ]));
+    let power = Arc::new(ScriptedPower::new(vec![]));
+    let (deps, _backends) = dependencies(
+        alerts.clone(),
+        telemetry.clone(),
+        power,
+        Arc::new(StepClock::stepping_one_second()),
+    );
+
+    let running = RunningDaemon::start(&cfg, deps).await;
+    let initial_alerts = wait_for_alerts(&alerts, 2, Duration::from_secs(5)).await;
+    assert_eq!(
+        initial_alerts.len(),
+        2,
+        "primeiro ciclo deve emitir aviso e recuperação: {initial_alerts:?}"
+    );
+    wait_until(
+        || telemetry.calls() >= 5,
+        Duration::from_secs(2),
+        "amostra quente após a recuperação",
+    )
+    .await;
+    let calls_before_reload = telemetry.calls();
+
+    let mut reloaded = cfg.clone();
+    reloaded.profiles.insert(
+        "novo".to_string(),
+        ProfileConfig {
+            description: "Perfil adicionado durante o cooldown".to_string(),
+            power_plan: Some("Economia de energia".to_string()),
+            displays: vec![],
+            launch_apps: vec![],
+            close_apps: vec![],
+        },
+    );
+    write_config(&running.config_path, &reloaded);
+
+    let mut client = connect_pipe(&running.pipe).await;
+    let reload = send_command(&mut client, IpcCommand::ReloadConfig).await;
+    assert!(reload.ok, "ReloadConfig deveria responder ok: {reload:?}");
+    assert_eq!(reload.payload.unwrap()["reloaded"], true);
+
+    wait_until(
+        || telemetry.calls() >= calls_before_reload + 5,
+        Duration::from_secs(3),
+        "ciclos térmicos após a recarga de perfil",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let final_alerts = alerts.snapshot();
+    assert_eq!(
+        final_alerts.len(),
+        2,
+        "recarga que só altera perfis não pode zerar o cooldown térmico nem duplicar alertas: {final_alerts:?}"
+    );
+
+    running.stop().await.expect("shutdown limpo");
+}
+
+#[tokio::test]
+async fn ipc_get_status_inclui_uptime_fila_pendente_e_fontes_degradadas() {
+    let cfg = base_config();
+    let telemetry = FailingTelemetry::new();
+    let alerts = StatusAlerts::new(7, Some("credenciais de teste ausentes"));
+    let backends = mock_backends();
+    let deps = DaemonDependencies {
+        power: Arc::new(ScriptedPower::new(vec![])),
+        telemetry: telemetry.clone(),
+        alerts: Arc::new(FixedAlertSinkFactory::from_managed(alerts)),
+        power_backend: backends.power.clone(),
+        display_backend: backends.display.clone(),
+        process_backend: backends.process.clone(),
+        clock: Arc::new(FixedClock(Duration::from_secs(42))),
+    };
+
+    let running = RunningDaemon::start(&cfg, deps).await;
+    wait_until(
+        || telemetry.calls() >= 1,
+        Duration::from_secs(3),
+        "tentativa de amostragem de telemetria",
+    )
+    .await;
+    let mut client = connect_pipe(&running.pipe).await;
+    let payload = wait_for_status(
+        &mut client,
+        Duration::from_secs(3),
+        "GetStatus com fontes degradadas",
+        |payload| {
+            payload["degraded_sources"]
+                .as_array()
+                .map(|sources| {
+                    sources.iter().any(|value| {
+                        value
+                            .as_str()
+                            .is_some_and(|text| text.contains("LHM offline no teste"))
+                    })
+                })
+                .unwrap_or(false)
+        },
+    )
+    .await;
+
+    assert_eq!(payload["status"], "ok", "{payload}");
+    assert_eq!(payload["health"], "ok", "{payload}");
+    assert!(payload["cpu_temp_c"].is_null(), "{payload}");
+    assert!(payload["gpu_temp_c"].is_null(), "{payload}");
+    assert_eq!(payload["fan_rpms"], serde_json::json!([]), "{payload}");
+    assert!(payload["active_profile"].is_null(), "{payload}");
+    assert_eq!(payload["can_revert"], false, "{payload}");
+    assert_eq!(payload["uptime_secs"], 42, "{payload}");
+    assert_eq!(payload["pending_alerts"], 7, "{payload}");
+    let degraded = payload["degraded_sources"]
+        .as_array()
+        .expect("degraded_sources deve ser lista");
+    let texts: Vec<&str> = degraded.iter().filter_map(|value| value.as_str()).collect();
+    assert!(
+        texts.iter().any(|text| text.contains("LHM offline no teste")),
+        "erro de telemetria deve aparecer em degraded_sources: {texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("credenciais de teste ausentes")),
+        "motivo do sink degradado deve aparecer em degraded_sources: {texts:?}"
+    );
+
+    running.stop().await.expect("shutdown limpo");
 }

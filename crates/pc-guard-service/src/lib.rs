@@ -19,6 +19,10 @@ pub use daemon::{
     PowerMonitor, ShutdownHandle, SystemClock,
 };
 pub use paths::{
-    alert_queue_path_for, default_config_path, default_pipe_name, state_path_for, SERVICE_NAME,
+    alert_queue_path_for, default_allowed_user_sid, default_config_path, default_pipe_name,
+    state_path_for, SERVICE_NAME,
 };
-pub use sink::{LogAlertSink, SystemAlertSinkFactory};
+pub use sink::{
+    DegradedTelegramSink, LogAlertSink, ManagedAlertSink, SystemAlertSinkFactory,
+    TelegramManagedSink,
+};

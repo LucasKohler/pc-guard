@@ -52,6 +52,7 @@ fn run_service(arguments: Vec<OsString>) -> Result<()> {
         .build()
         .context("falha ao criar runtime assíncrono do serviço")?;
     let run_result = runtime.block_on(daemon.run());
+    runtime.shutdown_timeout(Duration::from_secs(5));
 
     let exit_code = if run_result.is_ok() {
         ServiceExitCode::Win32(0)

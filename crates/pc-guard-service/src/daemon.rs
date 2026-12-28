@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
-use pc_guard_core::config::AppConfig;
+use pc_guard_core::config::{AppConfig, ThermalConfig};
 use pc_guard_core::ports::{
     Alert, AlertSink, PowerEvent, ProfileBackend, Telemetry, TelemetrySource,
 };
@@ -21,7 +21,11 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::paths::{alert_queue_path_for, state_path_for};
+use crate::paths::{
+    alert_queue_path_for, default_allowed_user_sid, default_config_path, default_pipe_name,
+    state_path_for,
+};
+use crate::sink::ManagedAlertSink;
 
 pub trait PowerMonitor: Send + Sync {
     fn poll(&self, event_ids: &[u32]) -> Result<Vec<PowerEvent>>;
@@ -57,36 +61,63 @@ impl Clock for SystemClock {
 }
 
 pub trait AlertSinkFactory: Send + Sync {
-    fn build(&self, config: &AppConfig) -> Result<Arc<dyn AlertSink>>;
+    fn build(&self, config: &AppConfig) -> Result<Arc<dyn ManagedAlertSink>>;
 }
 
+struct PlainManagedSink {
+    inner: Arc<dyn AlertSink>,
+}
+
+impl AlertSink for PlainManagedSink {
+    fn send(&self, alert: &Alert) -> Result<()> {
+        self.inner.send(alert)
+    }
+}
+
+impl ManagedAlertSink for PlainManagedSink {}
+
 pub struct FixedAlertSinkFactory {
-    sink: Arc<dyn AlertSink>,
+    sink: Arc<dyn ManagedAlertSink>,
 }
 
 impl FixedAlertSinkFactory {
     pub fn new(sink: Arc<dyn AlertSink>) -> Self {
+        Self {
+            sink: Arc::new(PlainManagedSink { inner: sink }),
+        }
+    }
+
+    pub fn from_managed(sink: Arc<dyn ManagedAlertSink>) -> Self {
         Self { sink }
     }
 }
 
 impl AlertSinkFactory for FixedAlertSinkFactory {
-    fn build(&self, _config: &AppConfig) -> Result<Arc<dyn AlertSink>> {
+    fn build(&self, _config: &AppConfig) -> Result<Arc<dyn ManagedAlertSink>> {
         Ok(Arc::clone(&self.sink))
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonOptions {
     pub config_path: PathBuf,
     pub pipe_name: String,
+    pub allowed_user_sid: Option<String>,
 }
 
 impl DaemonOptions {
     pub fn new(config_path: impl Into<PathBuf>) -> Self {
         Self {
             config_path: config_path.into(),
-            pipe_name: crate::paths::default_pipe_name(),
+            ..Self::from_env_defaults()
+        }
+    }
+
+    pub fn from_env_defaults() -> Self {
+        Self {
+            config_path: default_config_path(),
+            pipe_name: default_pipe_name(),
+            allowed_user_sid: default_allowed_user_sid(),
         }
     }
 }
@@ -114,9 +145,13 @@ impl DaemonDependencies {
 
         let telemetry = TelemetryCollector::new(TelemetryConfig::default())
             .context("falha ao criar coletor de telemetria")?;
+        let last_power_record_id = initial_power_cursor_from_state(config_path);
 
         Ok(Self {
-            power: Arc::new(WindowsPowerMonitor::new(config.power.event_ids.clone())),
+            power: Arc::new(WindowsPowerMonitor::new(
+                config.power.event_ids.clone(),
+                last_power_record_id,
+            )),
             telemetry: Arc::new(telemetry),
             alerts: Arc::new(SystemAlertSinkFactory::new(alert_queue_path_for(
                 config_path,
@@ -126,6 +161,21 @@ impl DaemonDependencies {
             process_backend: Arc::new(WindowsProcessBackend::new()),
             clock: Arc::new(SystemClock::new()),
         })
+    }
+}
+
+/// Lê o último `EventRecordID` de energia persistido em `state.json`.
+#[cfg(windows)]
+fn initial_power_cursor_from_state(config_path: &Path) -> u64 {
+    match StateStore::new(state_path_for(config_path)).load() {
+        Ok(state) => state.last_power_record_id.unwrap_or(0),
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "falha ao carregar estado para o cursor inicial de energia; iniciando de 0"
+            );
+            0
+        }
     }
 }
 
@@ -143,13 +193,13 @@ struct WindowsPowerMonitorState {
 
 #[cfg(windows)]
 impl WindowsPowerMonitor {
-    pub fn new(event_ids: Vec<u32>) -> Self {
+    pub fn new(event_ids: Vec<u32>, last_processed: u64) -> Self {
         let reader = pc_guard_power::PowerEventReader::from_last_processed(
             Box::new(pc_guard_power::WindowsEventLog::new(
                 "System",
                 event_ids.clone(),
             )),
-            0,
+            last_processed,
         )
         .with_event_ids(event_ids.clone());
         Self {
@@ -225,6 +275,7 @@ impl Health {
 struct DaemonStatus {
     telemetry: Option<Telemetry>,
     health: Health,
+    degraded_sources: Vec<String>,
 }
 
 impl Default for DaemonStatus {
@@ -232,21 +283,35 @@ impl Default for DaemonStatus {
         Self {
             telemetry: None,
             health: Health::Ok,
+            degraded_sources: Vec::new(),
         }
     }
+}
+
+struct ThermalState {
+    engine: ThermalEngine,
+    config: ThermalConfig,
+}
+
+#[derive(Debug, Default)]
+struct PowerCursorState {
+    last_acked_power_record_id: Option<u64>,
+    pending_persist: Option<u64>,
 }
 
 struct DaemonInner {
     config_path: PathBuf,
     pipe_name: String,
+    allowed_user_sid: Option<String>,
     config_tx: watch::Sender<Arc<RuntimeConfig>>,
     shutdown_tx: watch::Sender<bool>,
     profiles: RwLock<Arc<ProfileManager>>,
-    thermal: Mutex<ThermalEngine>,
-    alerts: RwLock<Arc<dyn AlertSink>>,
+    thermal: Mutex<ThermalState>,
+    alerts: RwLock<Arc<dyn ManagedAlertSink>>,
     status: Mutex<DaemonStatus>,
     state_lock: Mutex<()>,
     state_store: StateStore,
+    power_cursor: Mutex<PowerCursorState>,
     power: Arc<dyn PowerMonitor>,
     telemetry: Arc<dyn TelemetrySource>,
     alerts_factory: Arc<dyn AlertSinkFactory>,
@@ -269,6 +334,16 @@ impl Daemon {
             )
         })?;
         let state_store = StateStore::new(state_path_for(&options.config_path));
+        let initial_power_cursor = match state_store.load() {
+            Ok(state) => state.last_power_record_id,
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "falha ao carregar estado inicial do cursor de energia"
+                );
+                None
+            }
+        };
         let alerts = deps
             .alerts
             .build(&config)
@@ -280,7 +355,11 @@ impl Daemon {
             Arc::clone(&deps.process_backend),
         )
         .with_state_store(state_store.clone());
-        let thermal = ThermalEngine::new(config.thermal.clone());
+        let thermal_config = config.thermal.clone();
+        let thermal = ThermalState {
+            engine: ThermalEngine::new(thermal_config.clone()),
+            config: thermal_config,
+        };
         let (config_tx, _) = watch::channel(Arc::new(RuntimeConfig {
             config,
             generation: 0,
@@ -290,6 +369,7 @@ impl Daemon {
         let inner = DaemonInner {
             config_path: options.config_path,
             pipe_name: options.pipe_name,
+            allowed_user_sid: options.allowed_user_sid,
             config_tx,
             shutdown_tx,
             profiles: RwLock::new(Arc::new(profiles)),
@@ -298,6 +378,10 @@ impl Daemon {
             status: Mutex::new(DaemonStatus::default()),
             state_lock: Mutex::new(()),
             state_store,
+            power_cursor: Mutex::new(PowerCursorState {
+                last_acked_power_record_id: initial_power_cursor,
+                pending_persist: None,
+            }),
             power: deps.power,
             telemetry: deps.telemetry,
             alerts_factory: deps.alerts,
@@ -320,8 +404,11 @@ impl Daemon {
     pub async fn run(self) -> Result<()> {
         let inner = self.inner;
         let mut shutdown_rx = inner.shutdown_tx.subscribe();
-        let listener = NamedPipeListener::bind(&inner.pipe_name)
-            .with_context(|| format!("falha ao abrir Named Pipe '{}'", inner.pipe_name))?;
+        let listener = NamedPipeListener::bind_with_allowed_user(
+            &inner.pipe_name,
+            inner.allowed_user_sid.as_deref(),
+        )
+        .with_context(|| format!("falha ao abrir Named Pipe '{}'", inner.pipe_name))?;
         let handler = Arc::new(IpcHandler {
             inner: Arc::clone(&inner),
         });
@@ -411,10 +498,7 @@ async fn thermal_loop(inner: Arc<DaemonInner>) -> Result<()> {
         }
         let runtime = config_rx.borrow().clone();
         let tick_inner = Arc::clone(&inner);
-        let tick_runtime = Arc::clone(&runtime);
-        if let Err(err) =
-            tokio::task::spawn_blocking(move || thermal_tick(&tick_inner, &tick_runtime)).await
-        {
+        if let Err(err) = tokio::task::spawn_blocking(move || thermal_tick(&tick_inner)).await {
             tracing::warn!(error = %err, "tarefa do ciclo térmico falhou");
         }
         if *shutdown_rx.borrow() {
@@ -435,11 +519,17 @@ async fn thermal_loop(inner: Arc<DaemonInner>) -> Result<()> {
     Ok(())
 }
 
-fn thermal_tick(inner: &DaemonInner, runtime: &RuntimeConfig) {
+fn thermal_tick(inner: &DaemonInner) {
     let telemetry = match inner.telemetry.sample() {
         Ok(telemetry) => telemetry,
         Err(err) => {
-            tracing::warn!(error = %format!("{err:#}"), "falha ao amostrar telemetria");
+            let reason = format!("{err:#}");
+            tracing::warn!(error = %reason, "falha ao amostrar telemetria");
+            let mut status = inner
+                .status
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            status.degraded_sources = vec![format!("telemetria: {reason}")];
             return;
         }
     };
@@ -455,12 +545,13 @@ fn thermal_tick(inner: &DaemonInner, runtime: &RuntimeConfig) {
         })
         .collect();
     let sample = ThermalSample::new(at, telemetry.cpu_temp_c, telemetry.gpu_temp_c, fans);
-    let evaluation = {
-        let mut engine = inner
+    let (evaluation, thermal_config) = {
+        let mut thermal = inner
             .thermal
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        engine.evaluate(&sample)
+        let evaluation = thermal.engine.evaluate(&sample);
+        (evaluation, thermal.config.clone())
     };
     let alerting = evaluation.cpu.severity != ThermalSeverity::Normal
         || evaluation.gpu.severity != ThermalSeverity::Normal
@@ -472,24 +563,29 @@ fn thermal_tick(inner: &DaemonInner, runtime: &RuntimeConfig) {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         status.telemetry = Some(telemetry.clone());
         status.health = if alerting { Health::Alert } else { Health::Ok };
+        status.degraded_sources = telemetry_degraded_sources(&telemetry);
     }
-    send_thermal_alerts(inner, runtime, &evaluation, &telemetry);
+    send_thermal_alerts(inner, &thermal_config, &evaluation, &telemetry);
+}
+
+fn telemetry_degraded_sources(telemetry: &Telemetry) -> Vec<String> {
+    let mut sources = Vec::new();
+    if telemetry.cpu_temp_c.is_none() {
+        sources.push("telemetria: temperatura da CPU indisponível".to_string());
+    }
+    if telemetry.gpu_temp_c.is_none() {
+        sources.push("telemetria: temperatura da GPU indisponível".to_string());
+    }
+    sources
 }
 
 fn send_thermal_alerts(
     inner: &DaemonInner,
-    runtime: &RuntimeConfig,
+    thermal: &ThermalConfig,
     evaluation: &ThermalEvaluation,
     telemetry: &Telemetry,
 ) {
-    let sink = {
-        let guard = inner
-            .alerts
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        Arc::clone(&guard)
-    };
-    let thermal = &runtime.config.thermal;
+    let sink = current_alerts(inner);
     for (label, component, temp, warn_c, crit_c) in [
         (
             "CPU",
@@ -548,7 +644,7 @@ fn send_thermal_alerts(
     }
 }
 
-fn send_alert(sink: &Arc<dyn AlertSink>, alert: &Alert) {
+fn send_alert(sink: &Arc<dyn ManagedAlertSink>, alert: &Alert) {
     if let Err(err) = sink.send(alert) {
         tracing::warn!(
             title = %alert.title,
@@ -556,6 +652,14 @@ fn send_alert(sink: &Arc<dyn AlertSink>, alert: &Alert) {
             "falha ao enviar alerta"
         );
     }
+}
+
+fn current_alerts(inner: &DaemonInner) -> Arc<dyn ManagedAlertSink> {
+    let guard = inner
+        .alerts
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(&guard)
 }
 
 async fn power_loop(inner: Arc<DaemonInner>) -> Result<()> {
@@ -566,16 +670,19 @@ async fn power_loop(inner: Arc<DaemonInner>) -> Result<()> {
             break;
         }
         let runtime = config_rx.borrow().clone();
-        if runtime.config.power.enabled {
-            let poll_inner = Arc::clone(&inner);
-            let poll_runtime = Arc::clone(&runtime);
-            if let Err(err) = tokio::task::spawn_blocking(move || {
-                process_power_poll(&poll_inner, &poll_runtime)
-            })
-            .await
-            {
-                tracing::warn!(error = %err, "tarefa de eventos de energia falhou");
+        let poll_inner = Arc::clone(&inner);
+        let poll_runtime = Arc::clone(&runtime);
+        if let Err(err) = tokio::task::spawn_blocking(move || {
+            drain_alert_queue(&poll_inner);
+            if poll_runtime.config.power.enabled {
+                process_power_poll(&poll_inner, &poll_runtime);
+            } else {
+                retry_pending_power_cursor_persist(&poll_inner);
             }
+        })
+        .await
+        {
+            tracing::warn!(error = %err, "tarefa do ciclo de energia/alertas falhou");
         }
         if *shutdown_rx.borrow() {
             break;
@@ -594,12 +701,74 @@ async fn power_loop(inner: Arc<DaemonInner>) -> Result<()> {
     Ok(())
 }
 
+fn drain_alert_queue(inner: &DaemonInner) {
+    let sink = current_alerts(inner);
+    match sink.drain_queue() {
+        Ok(drained) if drained > 0 => {
+            tracing::info!(
+                drained,
+                pending = sink.pending_alerts(),
+                "fila offline de alertas drenada"
+            );
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!(
+                error = %format!("{err:#}"),
+                "falha ao drenar fila offline de alertas; nova tentativa no próximo ciclo"
+            );
+        }
+    }
+}
+
+fn retry_pending_power_cursor_persist(inner: &DaemonInner) {
+    if let Err(err) = persist_pending_power_cursor(inner) {
+        tracing::warn!(
+            error = %format!("{err:#}"),
+            "falha ao persistir cursor pendente de energia; nova tentativa no próximo ciclo"
+        );
+    }
+}
+
+fn persist_pending_power_cursor(inner: &DaemonInner) -> Result<()> {
+    let pending = {
+        let cursor = inner
+            .power_cursor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cursor.pending_persist
+    };
+    let Some(record_id) = pending else {
+        return Ok(());
+    };
+
+    let _state_guard = inner
+        .state_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = inner.state_store.load()?;
+    state.last_power_record_id = Some(record_id);
+    inner.state_store.save(&state)?;
+    drop(_state_guard);
+
+    let mut cursor = inner
+        .power_cursor
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if cursor.pending_persist == Some(record_id) {
+        cursor.pending_persist = None;
+    }
+    Ok(())
+}
+
 fn process_power_poll(inner: &DaemonInner, runtime: &RuntimeConfig) {
+    retry_pending_power_cursor_persist(inner);
+
     let event_ids = &runtime.config.power.event_ids;
     if event_ids.is_empty() {
         return;
     }
-    let events = match inner.power.poll(event_ids) {
+    let mut events = match inner.power.poll(event_ids) {
         Ok(events) => events,
         Err(err) => {
             tracing::warn!(
@@ -609,66 +778,71 @@ fn process_power_poll(inner: &DaemonInner, runtime: &RuntimeConfig) {
             return;
         }
     };
+    if events.is_empty() {
+        return;
+    }
+    events.sort_by_key(|event| event.record_id);
 
-    let sink = {
-        let guard = inner
-            .alerts
-            .read()
+    let previous_cursor = {
+        let cursor = inner
+            .power_cursor
+            .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        Arc::clone(&guard)
+        cursor.last_acked_power_record_id
     };
+    if previous_cursor.is_some_and(|previous| {
+        events
+            .iter()
+            .any(|event| event.record_id <= previous)
+    }) {
+        tracing::warn!(
+            previous = previous_cursor,
+            first = events.first().map(|event| event.record_id),
+            "numeração do canal System reiniciada; resetando cursor de energia"
+        );
+        let mut cursor = inner
+            .power_cursor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cursor.last_acked_power_record_id = None;
+        cursor.pending_persist = None;
+    }
+
+    let sink = current_alerts(inner);
 
     for event in events {
-        {
-            let _state_guard = inner
-                .state_lock
+        let already_processed = {
+            let cursor = inner
+                .power_cursor
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let state = match inner.state_store.load() {
-                Ok(state) => state,
-                Err(err) => {
-                    tracing::warn!(
-                        error = %err,
-                        "falha ao carregar estado antes de processar evento de energia"
-                    );
-                    return;
-                }
-            };
-            if StateStore::is_power_record_duplicate(&state, event.record_id) {
-                inner.power.acknowledge(event.record_id);
-                continue;
-            }
+            cursor
+                .last_acked_power_record_id
+                .is_some_and(|last| event.record_id <= last)
+        };
+        if already_processed {
+            inner.power.acknowledge(event.record_id);
+            continue;
         }
+
         let alert = power_event_alert(&event);
         match sink.send(&alert) {
             Ok(()) => {
-                let _state_guard = inner
-                    .state_lock
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let mut state = match inner.state_store.load() {
-                    Ok(state) => state,
-                    Err(err) => {
-                        tracing::warn!(
-                            error = %err,
-                            "falha ao recarregar estado antes de persistir cursor de energia"
-                        );
-                        break;
-                    }
-                };
-                match inner
-                    .state_store
-                    .mark_power_record_processed(&mut state, event.record_id)
                 {
-                    Ok(_) => inner.power.acknowledge(event.record_id),
-                    Err(err) => {
-                        tracing::warn!(
-                            record_id = event.record_id,
-                            error = %err,
-                            "falha ao persistir cursor de evento de energia"
-                        );
-                        break;
-                    }
+                    let mut cursor = inner
+                        .power_cursor
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    cursor.last_acked_power_record_id = Some(event.record_id);
+                    cursor.pending_persist = Some(event.record_id);
+                }
+                inner.power.acknowledge(event.record_id);
+                if let Err(err) = persist_pending_power_cursor(inner) {
+                    tracing::warn!(
+                        record_id = event.record_id,
+                        error = %format!("{err:#}"),
+                        "falha ao persistir cursor de evento de energia; mantido em memória para nova tentativa"
+                    );
                 }
             }
             Err(err) => {
@@ -753,11 +927,19 @@ fn get_status(inner: &DaemonInner) -> Result<Value> {
         DaemonStatus {
             telemetry: guard.telemetry.clone(),
             health: guard.health,
+            degraded_sources: guard.degraded_sources.clone(),
         }
     };
     let telemetry = status.telemetry;
     let active_profile = manager.active_profile();
     let can_revert = manager.last_snapshot().is_some();
+    let uptime_secs = inner.clock.now().as_secs();
+    let sink = current_alerts(inner);
+    let pending_alerts = sink.pending_alerts();
+    let mut degraded_sources = status.degraded_sources;
+    if let Some(reason) = sink.degraded_reason() {
+        degraded_sources.push(format!("alertas: {reason}"));
+    }
     Ok(json!({
         "status": status.health.as_str(),
         "health": status.health.as_str(),
@@ -766,6 +948,9 @@ fn get_status(inner: &DaemonInner) -> Result<Value> {
         "fan_rpms": telemetry.as_ref().map(|value| value.fan_rpms.clone()).unwrap_or_default(),
         "active_profile": active_profile,
         "can_revert": can_revert,
+        "uptime_secs": uptime_secs,
+        "pending_alerts": pending_alerts,
+        "degraded_sources": degraded_sources,
     }))
 }
 
@@ -807,13 +992,7 @@ fn send_test_alert(inner: &DaemonInner, message: Option<String>) -> Result<Value
         title: "Teste do pc-guard".to_string(),
         message: text.clone(),
     };
-    let sink = {
-        let guard = inner
-            .alerts
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        Arc::clone(&guard)
-    };
+    let sink = current_alerts(inner);
     sink.send(&alert)?;
     Ok(json!({ "sent": true, "message": text }))
 }
@@ -829,23 +1008,19 @@ fn reload_config(inner: &DaemonInner) -> Result<Value> {
         .alerts_factory
         .build(&new_config)
         .context("falha ao preparar sink de alertas na recarga")?;
-    let new_manager = {
+    let profile_names: Vec<String> = new_config.profiles.keys().cloned().collect();
+    {
         let _state_guard = inner
             .state_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        ProfileManager::from_config(
+        let new_manager = ProfileManager::from_config(
             &new_config,
             Arc::clone(&inner.power_backend),
             Arc::clone(&inner.display_backend),
             Arc::clone(&inner.process_backend),
         )
-        .with_state_store(inner.state_store.clone())
-    };
-    let new_thermal = ThermalEngine::new(new_config.thermal.clone());
-    let profile_names: Vec<String> = new_config.profiles.keys().cloned().collect();
-
-    {
+        .with_state_store(inner.state_store.clone());
         let mut profiles = inner
             .profiles
             .write()
@@ -857,7 +1032,10 @@ fn reload_config(inner: &DaemonInner) -> Result<Value> {
             .thermal
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *thermal = new_thermal;
+        if new_config.thermal != thermal.config {
+            thermal.config = new_config.thermal.clone();
+            thermal.engine = ThermalEngine::new(new_config.thermal.clone());
+        }
     }
     {
         let mut alerts = inner
@@ -888,6 +1066,37 @@ fn current_profiles(inner: &DaemonInner) -> Arc<ProfileManager> {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     Arc::clone(&guard)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use pc_guard_core::state::State;
+
+    #[test]
+    fn cursor_inicial_de_energia_vem_do_state_e_inicializa_reader() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config_path = dir.path().join("config.toml");
+        let state_store = StateStore::new(state_path_for(&config_path));
+        assert_eq!(initial_power_cursor_from_state(&config_path), 0);
+
+        state_store
+            .save(&State {
+                last_power_record_id: Some(182400),
+                ..State::default()
+            })
+            .expect("salvar state");
+        let cursor = initial_power_cursor_from_state(&config_path);
+        assert_eq!(cursor, 182400);
+
+        let monitor = WindowsPowerMonitor::new(vec![41, 6008], cursor);
+        let state = monitor.state.lock().expect("lock monitor");
+        assert_eq!(
+            state.reader.last_processed(),
+            182400,
+            "PowerEventReader deve iniciar com o último EventRecordID persistido"
+        );
+    }
 }
 
 async fn ipc_loop(

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use pc_guard_core::config::AppConfig;
 
@@ -29,7 +31,7 @@ pub fn run_console(options: DaemonOptions) -> Result<()> {
         .enable_all()
         .build()
         .context("falha ao criar runtime assíncrono do daemon")?;
-    runtime.block_on(async move {
+    let run_result = runtime.block_on(async move {
         let mut run = Box::pin(daemon.run());
         tokio::select! {
             result = run.as_mut() => result,
@@ -38,5 +40,7 @@ pub fn run_console(options: DaemonOptions) -> Result<()> {
                 run.await
             }
         }
-    })
+    });
+    runtime.shutdown_timeout(Duration::from_secs(5));
+    run_result
 }

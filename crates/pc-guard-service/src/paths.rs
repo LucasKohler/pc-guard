@@ -31,6 +31,17 @@ pub fn default_pipe_name() -> String {
         .unwrap_or_else(|| DEFAULT_PIPE_NAME.to_string())
 }
 
+/// SID do usuário autorizado a conectar ao Named Pipe.
+///
+/// Respeita `PC_GUARD_ALLOWED_USER_SID` quando definido; sem ele o pipe
+/// autoriza o usuário atual do processo (que, como LocalSystem, é o SYSTEM).
+pub fn default_allowed_user_sid() -> Option<String> {
+    std::env::var("PC_GUARD_ALLOWED_USER_SID")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
 pub fn state_path_for(config_path: &Path) -> PathBuf {
     config_dir(config_path).join("state.json")
 }

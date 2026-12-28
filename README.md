@@ -38,8 +38,9 @@ Os binários ficam em `target\release\`:
 - `pc-guard-tray.exe` — bandeja.
 
 O daemon aceita `--console` para rodar em primeiro plano, `--config <PATH>` para apontar
-outra configuração e `--pipe <PIPE>` para outro Named Pipe (também respeita `PC_GUARD_CONFIG`
-e `PC_GUARD_PIPE` quando definidos).
+outra configuração, `--pipe <PIPE>` para outro Named Pipe e `--allowed-user-sid <SID>` para
+autorizar o usuário da bandeja/CLI a conectar ao pipe. Também respeita as variáveis de
+ambiente `PC_GUARD_CONFIG`, `PC_GUARD_PIPE` e `PC_GUARD_ALLOWED_USER_SID` quando definidas.
 
 ## Configuração
 
@@ -63,7 +64,10 @@ Seções principais do `config.toml`:
   As credenciais podem vir de variáveis de ambiente ou de um arquivo TOML com `bot_token` e
   `chat_id` (use caminho absoluto para `secrets_file`, pois o serviço roda fora do seu perfil
   de usuário; ex.: `C:\ProgramData\pc-guard\secrets.toml`). Com `enabled = false` os alertas
-  só são registrados no log local.
+  só são registrados no log local. Se `enabled = true` e as credenciais estiverem ausentes ou
+  inválidas (por exemplo, no ambiente do LocalSystem), o daemon não aborta: registra um
+  warning sem expor segredos, inicia com o Telegram degradado e mantém monitoramento e IPC
+  ativos, registrando os alertas apenas no log local.
 - `[power]`: `enabled`, `poll_interval_secs` e `event_ids` (padrão `[41, 6008]`). Cada evento
   novo gera um alerta e o último `EventRecordID` processado é persistido em `state.json` para
   não repetir avisos após reinício do serviço.
@@ -124,12 +128,63 @@ O serviço é registrado com o nome `pc-guard`, tipo `OWN_PROCESS`, início auto
 (`AutoStart`) e aceita `Stop`/`Shutdown` do Gerenciador de Serviços para encerramento limpo.
 Se quiser diagnosticar a inicialização do serviço, rode o mesmo binário com `--console`.
 
+### Named Pipe, SID do usuário da bandeja e LocalSystem
+
+Sem `--allowed-user-sid`, o Named Pipe autoriza o usuário atual do processo do daemon. Como
+serviço rodando como LocalSystem, esse usuário é o SYSTEM, então a bandeja e o CLI na sessão
+do usuário recebem acesso negado. Informe o SID de uma conta de usuário individual válido
+(ex.: `S-1-5-21-...-1001`) de uma destas formas:
+
+- `--allowed-user-sid <SID>` na linha de comando do daemon/serviço;
+- variável de ambiente de máquina `PC_GUARD_ALLOWED_USER_SID`;
+- do mesmo modo, `PC_GUARD_CONFIG` e `PC_GUARD_PIPE` podem definir configuração e pipe.
+
+Descubra o SID do usuário na sessão dele:
+
+```powershell
+[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+# ou: whoami /user
+```
+
+O CLI de instalação não repassa flags extras ao daemon; para gravar a flag na linha de
+comando do serviço, use `sc.exe config` em um prompt elevado:
+
+```powershell
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$binPath = '"C:\Program Files\pc-guard\pc-guard-daemon.exe" --allowed-user-sid ' + $sid
+sc.exe config pc-guard binPath= $binPath
+Restart-Service -Name pc-guard
+```
+
+Ou use a variável de máquina (o SCM herda o ambiente no boot; se o serviço não enxergar a
+variável recém-criada, reinicie o Windows):
+
+```powershell
+[Environment]::SetEnvironmentVariable('PC_GUARD_ALLOWED_USER_SID', $sid, 'Machine')
+Restart-Service -Name pc-guard
+```
+
+As opções `--config`, `--pipe` e `--allowed-user-sid` da linha de comando do processo são
+preservadas na inicialização do serviço; overrides explícitos vindos nos argumentos do SCM
+(por exemplo, `Start-Service`) têm precedência, com fallback para as variáveis de ambiente e
+os padrões. Um SID inválido ou inexistente faz a criação do pipe falhar na inicialização.
+
+### Limitação conhecida da v1: Sessão 0
+
+Quando roda como serviço (LocalSystem), o daemon fica na Sessão 0 do Windows, sem desktop
+interativo. Monitoramento, alertas, IPC e o restante da lógica continuam ativos, mas ações
+gráficas e apps de perfis (`displays`, `launch_apps`, `close_apps`) são executados na Sessão
+0 e não aparecem na sessão do usuário. Na v1, para ações visuais interativas, pare o serviço
+e execute `pc-guard-daemon.exe --console` na sessão do usuário; a bandeja conecta no mesmo
+pipe se `--pipe`/`PC_GUARD_PIPE` coincidirem.
+
 ## Bandeja e autostart no logon
 
 A bandeja (`pc-guard-tray.exe`) roda na sessão do usuário, não como serviço. Ela consulta o
-daemon pelo Named Pipe `\\.\pipe\pc-guard` (ou `PC_GUARD_PIPE`), alterna perfis, reverte o
-último perfil e recarrega a configuração. Para iniciar automaticamente no logon, crie um
-atalho na pasta Startup do usuário apontando para o executável:
+daemon pelo Named Pipe `\\.\pipe\pc-guard` (ou `PC_GUARD_PIPE`) e precisa do SID do usuário
+configurado no serviço LocalSystem conforme acima; alterna perfis, reverte o último perfil e
+recarrega a configuração. Para iniciar automaticamente no logon, crie um atalho na pasta
+Startup do usuário apontando para o executável:
 
 ```powershell
 $startup = [Environment]::GetFolderPath('Startup')
