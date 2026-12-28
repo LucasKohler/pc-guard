@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use pc_guard_core::ports::{PowerEvent, PowerEventSource};
 
-use crate::parser::{parse_events, POWER_EVENT_IDS};
+use crate::parser::{parse_events_tolerant, POWER_EVENT_IDS};
 
 pub trait RawEventLog: Send + Sync {
     fn query_xml(&self) -> anyhow::Result<Vec<String>>;
@@ -38,6 +38,18 @@ impl PowerEventReader {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+
+    /// Marca um registro (e todos os anteriores) como já tratados.
+    /// Só avança o cursor; nunca regride.
+    pub fn acknowledge(&self, record_id: u64) {
+        let mut last = self
+            .last_processed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if record_id > *last {
+            *last = record_id;
+        }
+    }
 }
 
 impl PowerEventSource for PowerEventReader {
@@ -46,7 +58,14 @@ impl PowerEventSource for PowerEventReader {
 
         let mut parsed = Vec::new();
         for document in &documents {
-            parsed.extend(parse_events(document, &self.event_ids)?);
+            let (events, failures) = parse_events_tolerant(document, &self.event_ids);
+            for failure in failures {
+                tracing::warn!(
+                    %failure,
+                    "registro do log de eventos ignorado por falha de parse"
+                );
+            }
+            parsed.extend(events);
         }
         parsed.sort_by_key(|event| event.record_id);
 
@@ -54,15 +73,28 @@ impl PowerEventSource for PowerEventReader {
             .last_processed
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut highest = *last;
+
+        if let Some(highest_parsed) = parsed.last().map(|event| event.record_id) {
+            if highest_parsed < *last {
+                tracing::warn!(
+                    last_processed = *last,
+                    highest_parsed,
+                    "numeração do canal reiniciada; cursor será zerado para entregar os eventos novos"
+                );
+                *last = 0;
+            }
+        }
+
+        // Cursor local para filtrar e desempatar duplicatas do lote sem avançar o estado
+        // antes do acknowledge do consumidor.
+        let mut cursor = *last;
         let mut fresh = Vec::new();
         for event in parsed {
-            if event.record_id > highest {
-                highest = event.record_id;
+            if event.record_id > cursor {
+                cursor = event.record_id;
                 fresh.push(event);
             }
         }
-        *last = highest;
 
         Ok(fresh)
     }

@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use pc_guard_power::{parse_power_events, ParseError};
+use pc_guard_power::{parse_events_tolerant, parse_power_events, ParseError, POWER_EVENT_IDS};
 
 fn ts(value: &str) -> DateTime<Utc> {
     value.parse::<DateTime<Utc>>().unwrap()
@@ -121,4 +121,83 @@ fn accepts_double_quoted_attributes_and_xml_declaration() {
     assert_eq!(events[0].event_id, 6008);
     assert_eq!(events[0].record_id, 555);
     assert!(events[0].message.contains("18:28:11"));
+}
+
+#[test]
+fn ignores_event_41_from_other_provider() {
+    let xml = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-Eventlog'/><EventID>41</EventID><TimeCreated SystemTime='2024-08-26T08:00:00.0000000Z'/><EventRecordID>4100</EventRecordID><Channel>System</Channel></System><EventData><Data Name='BugcheckCode'>0</Data></EventData><RenderingInfo><Message>falso positivo</Message></RenderingInfo></Event>";
+
+    let events = parse_power_events(xml).unwrap();
+
+    assert!(
+        events.is_empty(),
+        "EventID 41 de provedor diferente de Microsoft-Windows-Kernel-Power deve ser ignorado: {events:?}"
+    );
+}
+
+#[test]
+fn ignores_event_6008_from_other_provider() {
+    let xml = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-Kernel-Power'/><EventID>6008</EventID><TimeCreated SystemTime='2024-08-26T08:00:00.0000000Z'/><EventRecordID>6008</EventRecordID><Channel>System</Channel></System><EventData><Data>18:28:11</Data><Data>25/08/2024</Data></EventData><RenderingInfo><Message>falso positivo</Message></RenderingInfo></Event>";
+
+    let events = parse_power_events(xml).unwrap();
+
+    assert!(
+        events.is_empty(),
+        "EventID 6008 de provedor diferente de EventLog deve ser ignorado: {events:?}"
+    );
+}
+
+#[test]
+fn keeps_genuine_events_and_drops_provider_mismatches_in_same_stream() {
+    let xml = "<Event><System><Provider Name='OutroProvedor'/><EventID>41</EventID><TimeCreated SystemTime='2024-08-26T08:00:00.0000000Z'/><EventRecordID>5000</EventRecordID></System><RenderingInfo><Message>falso 41</Message></RenderingInfo></Event><Event><System><Provider Name='Microsoft-Windows-Kernel-Power'/><EventID>41</EventID><TimeCreated SystemTime='2024-08-26T08:00:01.0000000Z'/><EventRecordID>5001</EventRecordID></System><RenderingInfo><Message>41 verdadeiro</Message></RenderingInfo></Event><Event><System><Provider Name='OutroProvedor'/><EventID>6008</EventID><TimeCreated SystemTime='2024-08-26T08:00:02.0000000Z'/><EventRecordID>5002</EventRecordID></System><RenderingInfo><Message>falso 6008</Message></RenderingInfo></Event><Event><System><Provider Name='EventLog'/><EventID>6008</EventID><TimeCreated SystemTime='2024-08-26T08:00:03.0000000Z'/><EventRecordID>5003</EventRecordID></System><RenderingInfo><Message>6008 verdadeiro</Message></RenderingInfo></Event>";
+
+    let events = parse_power_events(xml).unwrap();
+
+    let found: Vec<(u32, u64)> = events
+        .iter()
+        .map(|event| (event.event_id, event.record_id))
+        .collect();
+    assert_eq!(found, vec![(41, 5001), (6008, 5003)]);
+}
+
+#[test]
+fn ignores_xmlns_namespace_attribute_when_reading_system_time() {
+    let xml = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-Kernel-Power'/><EventID>41</EventID><TimeCreated xmlns:SystemTime='valor-de-declaracao-invalido' SystemTime='2024-08-25T18:30:12.3456789Z'/><EventRecordID>4321</EventRecordID></System><RenderingInfo><Message>queda</Message></RenderingInfo></Event>";
+
+    let events = parse_power_events(xml).unwrap();
+
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].timestamp, ts("2024-08-25T18:30:12.3456789Z"));
+}
+
+#[test]
+fn namespace_declaration_alone_does_not_supply_system_time() {
+    let xml = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='EventLog'/><EventID>6008</EventID><TimeCreated xmlns:SystemTime='2024-08-25T18:30:12.3456789Z'/><EventRecordID>4322</EventRecordID></System><RenderingInfo><Message>sem horario real</Message></RenderingInfo></Event>";
+
+    let error = parse_power_events(xml).unwrap_err();
+
+    assert!(
+        matches!(error, ParseError::InvalidTimestamp(6008, _)),
+        "xmlns:SystemTime não pode ser usado como SystemTime: {error:?}"
+    );
+}
+
+#[test]
+fn strict_parser_rejects_corrupt_record_while_tolerant_parser_skips_it() {
+    let xml = include_str!("fixtures/corrupt_record_stream.xml");
+
+    let error = parse_power_events(xml).unwrap_err();
+    assert!(
+        matches!(error, ParseError::InvalidTimestamp(41, _)),
+        "parser estrito deve rejeitar o registro corrompido: {error:?}"
+    );
+
+    let (events, failures) = parse_events_tolerant(xml, &POWER_EVENT_IDS);
+    let found: Vec<(u32, u64)> = events
+        .iter()
+        .map(|event| (event.event_id, event.record_id))
+        .collect();
+    assert_eq!(found, vec![(41, 182500), (6008, 182502)]);
+    assert_eq!(failures.len(), 1);
+    assert!(matches!(failures[0], ParseError::InvalidTimestamp(41, _)));
 }

@@ -3,6 +3,16 @@ use pc_guard_core::ports::PowerEvent;
 use thiserror::Error;
 
 pub const POWER_EVENT_IDS: [u32; 2] = [41, 6008];
+pub(crate) const KERNEL_POWER_PROVIDER: &str = "Microsoft-Windows-Kernel-Power";
+pub(crate) const EVENTLOG_PROVIDER: &str = "EventLog";
+
+pub(crate) fn expected_provider(event_id: u32) -> Option<&'static str> {
+    match event_id {
+        41 => Some(KERNEL_POWER_PROVIDER),
+        6008 => Some(EVENTLOG_PROVIDER),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ParseError {
@@ -27,35 +37,45 @@ pub fn parse_power_events(xml: &str) -> Result<Vec<PowerEvent>, ParseError> {
 pub fn parse_events(xml: &str, event_ids: &[u32]) -> Result<Vec<PowerEvent>, ParseError> {
     let roots = parse_document(xml)?;
     let mut events = Vec::new();
-    collect_events(roots, event_ids, &mut events)?;
+    for element in collect_event_elements(roots) {
+        if let Some(event) = extract_event(&element, event_ids)? {
+            events.push(event);
+        }
+    }
     Ok(events)
 }
 
-fn collect_events(
-    roots: Vec<Element>,
+/// Extrai os eventos válidos e devolve os erros de cada registro corrompido, sem abortar os demais.
+pub fn parse_events_tolerant(
+    xml: &str,
     event_ids: &[u32],
-    events: &mut Vec<PowerEvent>,
-) -> Result<(), ParseError> {
-    for root in roots {
-        match root.local_name() {
-            "Event" => {
-                if let Some(event) = extract_event(&root, event_ids)? {
-                    events.push(event);
-                }
-            }
-            "Events" => {
-                for child in &root.children {
-                    if child.local_name() == "Event" {
-                        if let Some(event) = extract_event(child, event_ids)? {
-                            events.push(event);
-                        }
-                    }
-                }
-            }
-            _ => {}
+) -> (Vec<PowerEvent>, Vec<ParseError>) {
+    let roots = match parse_document(xml) {
+        Ok(roots) => roots,
+        Err(error) => return (Vec::new(), vec![error]),
+    };
+    let mut events = Vec::new();
+    let mut failures = Vec::new();
+    for element in collect_event_elements(roots) {
+        match extract_event(&element, event_ids) {
+            Ok(Some(event)) => events.push(event),
+            Ok(None) => {}
+            Err(error) => failures.push(error),
         }
     }
-    Ok(())
+    (events, failures)
+}
+
+fn collect_event_elements(roots: Vec<Element>) -> Vec<Element> {
+    let mut elements = Vec::new();
+    for root in roots {
+        if root.local_name() == "Event" {
+            elements.push(root);
+        } else if root.local_name() == "Events" {
+            elements.extend(collect_event_elements(root.children));
+        }
+    }
+    elements
 }
 
 fn extract_event(event: &Element, event_ids: &[u32]) -> Result<Option<PowerEvent>, ParseError> {
@@ -68,6 +88,17 @@ fn extract_event(event: &Element, event_ids: &[u32]) -> Result<Option<PowerEvent
 
     if !event_ids.contains(&event_id) {
         return Ok(None);
+    }
+
+    if let Some(provider) = system
+        .child("Provider")
+        .and_then(|provider| provider.attr("Name"))
+    {
+        if let Some(expected) = expected_provider(event_id) {
+            if provider != expected {
+                return Ok(None);
+            }
+        }
     }
 
     let record_id_element = system
@@ -154,7 +185,7 @@ impl Element {
     fn attr(&self, name: &str) -> Option<&str> {
         self.attributes
             .iter()
-            .find(|(key, _)| local_name(key) == name)
+            .find(|(key, _)| !is_namespace_declaration(key) && local_name(key) == name)
             .map(|(_, value)| value.as_str())
     }
 
@@ -168,6 +199,10 @@ fn local_name(name: &str) -> &str {
         Some((_, local)) => local,
         None => name,
     }
+}
+
+fn is_namespace_declaration(key: &str) -> bool {
+    key == "xmlns" || key.starts_with("xmlns:")
 }
 
 fn invalid(message: impl Into<String>) -> ParseError {

@@ -8,7 +8,7 @@ use windows::Win32::System::EventLog::{
     EvtRenderEventXml, EVT_HANDLE,
 };
 
-use crate::parser::POWER_EVENT_IDS;
+use crate::parser::{expected_provider, POWER_EVENT_IDS};
 use crate::reader::RawEventLog;
 
 pub struct WindowsEventLog {
@@ -47,7 +47,10 @@ fn build_xpath(event_ids: &[u32]) -> Option<String> {
     }
     let conditions: Vec<String> = event_ids
         .iter()
-        .map(|event_id| format!("EventID={event_id}"))
+        .map(|event_id| match expected_provider(*event_id) {
+            Some(provider) => format!("(Provider[@Name='{provider}'] and EventID={event_id})"),
+            None => format!("EventID={event_id}"),
+        })
         .collect();
     Some(format!("*[System[({})]]", conditions.join(" or ")))
 }
@@ -110,6 +113,29 @@ fn query_channel(channel: &str, query: &str) -> Result<Vec<String>> {
     }
 
     Ok(documents)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xpath_associa_event_ids_aos_provedores_esperados() {
+        let xpath = build_xpath(&POWER_EVENT_IDS).unwrap();
+
+        assert!(
+            xpath.contains("(Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41)"),
+            "xpath sem o provedor do evento 41: {xpath}"
+        );
+        assert!(
+            xpath.contains("(Provider[@Name='EventLog'] and EventID=6008)"),
+            "xpath sem o provedor do evento 6008: {xpath}"
+        );
+        assert_eq!(build_xpath(&[]), None);
+        let custom = build_xpath(&[999]).unwrap();
+        assert!(custom.contains("EventID=999"));
+        assert!(!custom.contains("Provider"));
+    }
 }
 
 fn render_event_xml(event: EVT_HANDLE) -> Result<String> {
