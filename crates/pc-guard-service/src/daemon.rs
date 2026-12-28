@@ -16,7 +16,10 @@ use pc_guard_core::thermal::{
     ThermalSeverity,
 };
 use pc_guard_ipc::{serve_connection, NamedPipeListener, RequestHandler};
+use pc_guard_modes::session::SessionJobKind;
 use pc_guard_profiles::{DisplayBackend, PowerBackend, ProcessBackend, ProfileManager};
+
+use crate::session::SessionBroker;
 use serde_json::{json, Value};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -319,6 +322,7 @@ struct DaemonInner {
     display_backend: Arc<dyn DisplayBackend>,
     process_backend: Arc<dyn ProcessBackend>,
     clock: Arc<dyn Clock>,
+    session: SessionBroker,
 }
 
 pub struct Daemon {
@@ -389,6 +393,7 @@ impl Daemon {
             display_backend: deps.display_backend,
             process_backend: deps.process_backend,
             clock: deps.clock,
+            session: SessionBroker::new(),
         };
         Ok(Self {
             inner: Arc::new(inner),
@@ -417,6 +422,7 @@ impl Daemon {
         tasks.spawn(thermal_loop(Arc::clone(&inner)));
         tasks.spawn(power_loop(Arc::clone(&inner)));
         tasks.spawn(ipc_loop(listener, handler, Arc::clone(&inner)));
+        tasks.spawn(parsec_loop(Arc::clone(&inner)));
 
         let mut result: Result<()> = Ok(());
         loop {
@@ -902,13 +908,83 @@ fn handle_request(inner: &DaemonInner, request: IpcRequest) -> IpcResponse {
     let outcome: Result<Option<Value>> = match &request.command {
         IpcCommand::GetStatus => get_status(inner).map(Some),
         IpcCommand::ListProfiles => list_profiles(inner).map(Some),
-        IpcCommand::ApplyProfile { name, dry_run } => {
-            apply_profile(inner, name, *dry_run).map(Some)
-        }
+        IpcCommand::ApplyProfile {
+            name,
+            dry_run,
+            force,
+        } => apply_profile(inner, name, *dry_run, *force).map(Some),
         IpcCommand::RevertProfile => revert_profile(inner).map(Some),
         IpcCommand::ReloadConfig => reload_config(inner).map(Some),
         IpcCommand::SendTestAlert { message } => {
             send_test_alert(inner, message.clone()).map(Some)
+        }
+        IpcCommand::SessionHello => {
+            inner.session.hello();
+            Ok(Some(json!({ "ok": true })))
+        }
+        IpcCommand::SessionPoll => {
+            inner.session.hello();
+            let state = inner.state_store.load().unwrap_or_default();
+            Ok(Some(json!({
+                "job": inner.session.poll_job(),
+                "state": state,
+                "config": inner.config_tx.borrow().config,
+            })))
+        }
+        IpcCommand::SessionComplete {
+            job_id,
+            ok,
+            payload,
+            error,
+        } => {
+            if *ok {
+                if let Some(state_value) = payload.as_ref().and_then(|value| value.get("state")) {
+                    if let Ok(state) = serde_json::from_value(state_value.clone()) {
+                        let _state_guard = inner
+                            .state_lock
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut current = inner.state_store.load().unwrap_or_default();
+                        let incoming: pc_guard_core::state::State = state;
+                        current.active_profile = incoming.active_profile;
+                        current.closed_pieces = incoming.closed_pieces;
+                        current.orca_resume = incoming.orca_resume;
+                        current.orca_closed_at = incoming.orca_closed_at;
+                        current.parsec_saved_mode = incoming.parsec_saved_mode;
+                        current.busy = incoming.busy;
+                        current.busy_step = incoming.busy_step;
+                        current.last_result = incoming.last_result;
+                        let _ = inner.state_store.save(&current);
+                    }
+                }
+            }
+            inner
+                .session
+                .complete(job_id, *ok, payload.clone(), error.clone());
+            Ok(Some(json!({ "accepted": true })))
+        }
+        IpcCommand::ReportParsec { guests } => {
+            inner.session.report_parsec(guests.clone());
+            Ok(Some(json!({ "accepted": true })))
+        }
+        IpcCommand::ReportDiscordMute {
+            paused,
+            holding,
+            apps,
+        } => {
+            inner
+                .session
+                .report_discord(*paused, *holding, apps.clone());
+            Ok(Some(json!({ "accepted": true })))
+        }
+        IpcCommand::GetGameWarnings => get_game_warnings(inner).map(Some),
+        IpcCommand::EnsureLogin => ensure_login(inner).map(Some),
+        IpcCommand::SetDiscordMutePaused { paused } => {
+            dispatch_session(inner, SessionJobKind::SetDiscordMutePaused { paused: *paused })
+                .map(Some)
+        }
+        IpcCommand::RecordDiscordMuteKey => {
+            dispatch_session(inner, SessionJobKind::RecordDiscordMuteKey).map(Some)
         }
     };
     match outcome {
@@ -948,6 +1024,13 @@ fn get_status(inner: &DaemonInner) -> Result<Value> {
         "fan_rpms": telemetry.as_ref().map(|value| value.fan_rpms.clone()).unwrap_or_default(),
         "active_profile": active_profile,
         "can_revert": can_revert,
+        "session_worker": inner.session.worker_connected(),
+        "parsec_guests": inner.session.parsec_guests(),
+        "discord_mute": {
+            "paused": inner.session.discord_status().0,
+            "holding": inner.session.discord_status().1,
+            "apps": inner.session.discord_status().2,
+        },
         "uptime_secs": uptime_secs,
         "pending_alerts": pending_alerts,
         "degraded_sources": degraded_sources,
@@ -960,7 +1043,61 @@ fn list_profiles(inner: &DaemonInner) -> Result<Value> {
     Ok(json!({ "profiles": profiles }))
 }
 
-fn apply_profile(inner: &DaemonInner, name: &str, dry_run: bool) -> Result<Value> {
+fn modes_enabled(inner: &DaemonInner) -> bool {
+    inner.config_tx.borrow().config.modes.enabled
+}
+
+fn dispatch_session(inner: &DaemonInner, kind: SessionJobKind) -> Result<Value> {
+    inner
+        .session
+        .submit_and_wait(kind, Duration::from_secs(600))
+}
+
+fn get_game_warnings(inner: &DaemonInner) -> Result<Value> {
+    if !modes_enabled(inner) {
+        return Ok(json!({ "warnings": [] }));
+    }
+    dispatch_session(inner, SessionJobKind::QueryGameWarnings)
+}
+
+fn ensure_login(inner: &DaemonInner) -> Result<Value> {
+    if !modes_enabled(inner) {
+        return Ok(json!({ "skipped": true }));
+    }
+    let job_id = inner.session.submit(SessionJobKind::EnsureLogin)?;
+    Ok(json!({ "queued": true, "job_id": job_id }))
+}
+
+fn apply_profile(inner: &DaemonInner, name: &str, dry_run: bool, force: bool) -> Result<Value> {
+    let runtime = inner.config_tx.borrow().clone();
+    if (runtime.config.modes.enabled && matches!(name, "jogo" | "trabalho"))
+        || (runtime.config.parsec.enabled && name == "parsec")
+    {
+        let kind = match name {
+            "jogo" => SessionJobKind::EnterGame { force, dry_run },
+            "trabalho" => SessionJobKind::EnterWork {
+                dry_run,
+                relaunch_apps: true,
+            },
+            _ => SessionJobKind::ApplyParsec { dry_run },
+        };
+        let payload = dispatch_session(inner, kind)?;
+        if !dry_run {
+            let _state_guard = inner
+                .state_lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = inner.state_store.load()?;
+            state.active_profile = Some(name.to_string());
+            inner.state_store.save(&state)?;
+        }
+        return Ok(json!({
+            "profile": name,
+            "dry_run": dry_run,
+            "actions": payload.get("actions").cloned().unwrap_or(json!([])),
+            "result": payload,
+        }));
+    }
     let _state_guard = inner
         .state_lock
         .lock()
@@ -972,6 +1109,64 @@ fn apply_profile(inner: &DaemonInner, name: &str, dry_run: bool) -> Result<Value
         "dry_run": report.dry_run,
         "actions": report.actions,
     }))
+}
+
+async fn parsec_loop(inner: Arc<DaemonInner>) -> Result<()> {
+    let mut shutdown_rx = inner.shutdown_tx.subscribe();
+    let mut auto_parsec = false;
+    let mut empty_since: Option<std::time::Instant> = None;
+    loop {
+        if *shutdown_rx.borrow() {
+            break;
+        }
+        let runtime = inner.config_tx.borrow().clone();
+        if runtime.config.parsec.enabled && inner.session.worker_connected() {
+            let guests = inner.session.parsec_guests();
+            if !guests.is_empty() {
+                empty_since = None;
+                if !auto_parsec {
+                    auto_parsec = true;
+                    let inner_job = Arc::clone(&inner);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = dispatch_session(
+                            &inner_job,
+                            SessionJobKind::ApplyParsec { dry_run: false },
+                        );
+                    })
+                    .await;
+                }
+            } else if auto_parsec {
+                let now = std::time::Instant::now();
+                match empty_since {
+                    None => empty_since = Some(now),
+                    Some(since)
+                        if now.duration_since(since)
+                            >= Duration::from_secs(
+                                runtime.config.parsec.disconnect_grace_secs.max(1),
+                            ) =>
+                    {
+                        auto_parsec = false;
+                        empty_since = None;
+                        let inner_job = Arc::clone(&inner);
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let _ = dispatch_session(
+                                &inner_job,
+                                SessionJobKind::RestoreParsec { dry_run: false },
+                            );
+                        })
+                        .await;
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        let interval = Duration::from_secs(runtime.config.parsec.poll_interval_secs.max(1));
+        tokio::select! {
+            _ = wait_for_shutdown(&mut shutdown_rx) => break,
+            _ = tokio::time::sleep(interval) => {}
+        }
+    }
+    Ok(())
 }
 
 fn revert_profile(inner: &DaemonInner) -> Result<Value> {

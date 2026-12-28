@@ -4,7 +4,7 @@ Daemon de controle, saúde e perfis de setup do KOHLER-PC.
 
 - Detecta quedas de energia e reinícios inesperados (Event Log 41/6008) e avisa no Telegram.
 - Monitora temperatura de CPU/GPU e RPM das ventoinhas (NVML + LibreHardwareMonitor).
-- Aplica perfis de setup (trabalho, dev-pessoal, jogo, parsec): monitores/Hz, energia e apps.
+- Aplica os modos `trabalho`, `jogo` e `parsec` do KOHLER-PC, com mudo nativo do Discord (F15).
 - Expõe o estado e os perfis por Named Pipe (`\\.\pipe\pc-guard`) para o CLI e a bandeja.
 
 Escrito em Rust, local e reversível.
@@ -45,7 +45,7 @@ ambiente `PC_GUARD_CONFIG`, `PC_GUARD_PIPE` e `PC_GUARD_ALLOWED_USER_SID` quando
 ## Configuração
 
 O caminho padrão é `%PROGRAMDATA%\pc-guard\config.toml`. Para criar a configuração inicial
-com os quatro perfis de exemplo (`trabalho`, `dev-pessoal`, `jogo`, `parsec`):
+com os modos `trabalho`, `jogo` e `parsec`:
 
 ```powershell
 .\target\release\pc-guard.exe config init
@@ -75,7 +75,10 @@ Seções principais do `config.toml`:
   `hysteresis_c`, `sustain_secs`, `cooldown_secs`, guarda de ventoinha (`fan_zero_rpm_guard_temp_c`,
   `fan_zero_rpm_cycles`) e `notify_recovery`.
 - `[profiles.<nome>]`: `description`, `power_plan`, `displays` (device, largura, altura, Hz),
-  `launch_apps` e `close_apps`.
+  `launch_apps` e `close_apps`. Os modos `trabalho` e `jogo` não forçam energia nem monitor.
+- `[modes]`: orquestração do setup (`login_mode`, peças, Hindsight, OpenBot, preservação de filhos).
+- `[parsec]`: monitor, modo 1920x1080@60, fallback 2560x1440@165, intervalo de 3 s e graça de 15 s.
+- `[discord_mute]`: tecla F15, intervalo de 250 ms e regex das IAs no Consent Store do microfone.
 
 Recarregar a configuração sem reiniciar o serviço (perfis, limites térmicos, intervalo de
 energia e destino dos alertas; configuração inválida é rejeitada e a anterior continua ativa):
@@ -169,14 +172,33 @@ preservadas na inicialização do serviço; overrides explícitos vindos nos arg
 (por exemplo, `Start-Service`) têm precedência, com fallback para as variáveis de ambiente e
 os padrões. Um SID inválido ou inexistente faz a criação do pipe falhar na inicialização.
 
-### Limitação conhecida da v1: Sessão 0
+### Sessão 0 e Sessão 1
 
-Quando roda como serviço (LocalSystem), o daemon fica na Sessão 0 do Windows, sem desktop
-interativo. Monitoramento, alertas, IPC e o restante da lógica continuam ativos, mas ações
-gráficas e apps de perfis (`displays`, `launch_apps`, `close_apps`) são executados na Sessão
-0 e não aparecem na sessão do usuário. Na v1, para ações visuais interativas, pare o serviço
-e execute `pc-guard-daemon.exe --console` na sessão do usuário; a bandeja conecta no mesmo
-pipe se `--pipe`/`PC_GUARD_PIPE` coincidirem.
+O serviço `pc-guard` continua em LocalSystem (Sessão 0) para energia, temperatura, IPC e CLI.
+A bandeja `pc-guard-tray` é o worker da Sessão 1: troca de monitor (`ChangeDisplaySettingsEx`
+com flags 0), abertura/fechamento de apps e AUMIDs, HKCU (Game Bar e microfone), leitura de
+`%APPDATA%\Parsec\log.txt`, `SendInput` F15 e o prompt de confirmação do modo jogo.
+`pc-guard profile apply trabalho|jogo|parsec` (incluindo o `global_prep_cmd` do Sunshine)
+só conclui se a bandeja estiver em execução na sessão do usuário.
+
+### Atualizar `C:\ProgramData\pc-guard\config.toml` no KOHLER-PC
+
+Depois de instalar os binários novos:
+
+```powershell
+# Gere um arquivo de referência e compare com o config atual
+& 'C:\Program Files\pc-guard\pc-guard.exe' --config C:\ProgramData\pc-guard\config.toml.new config init
+```
+
+No `config.toml` em uso:
+
+1. Remova o perfil `dev-pessoal` e os exemplos Outlook/Teams/Steam.
+2. Deixe `trabalho` e `jogo` sem `power_plan`/`displays`, salvo se quiser forçar algum valor.
+3. Acrescente as seções `[modes]`, `[parsec]` e `[discord_mute]` (o `config init` novo já as traz).
+4. Ajuste caminhos de Hindsight, OpenBot, AUMIDs e executáveis se o perfil do usuário não for `C:\Users\lucas`.
+5. Rode `pc-guard.exe config validate` e `pc-guard.exe config reload`.
+6. Mantenha `pc-guard-tray.exe` no Startup; sem a bandeja os modos e o Parsec automático não executam na sessão do usuário.
+7. Pode desativar os atalhos antigos de `modo-jogo`, `modo-parsec` e `Mudo no Discord`.
 
 ## Bandeja e autostart no logon
 

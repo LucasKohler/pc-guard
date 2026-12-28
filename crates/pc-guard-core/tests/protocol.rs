@@ -9,6 +9,7 @@ fn ipc_request_roundtrips_all_commands() {
         IpcCommand::ApplyProfile {
             name: "jogo".to_string(),
             dry_run: true,
+            force: false,
         },
         IpcCommand::RevertProfile,
         IpcCommand::ReloadConfig,
@@ -16,6 +17,15 @@ fn ipc_request_roundtrips_all_commands() {
             message: Some("olá".to_string()),
         },
         IpcCommand::SendTestAlert { message: None },
+        IpcCommand::SessionHello,
+        IpcCommand::SessionPoll,
+        IpcCommand::GetGameWarnings,
+        IpcCommand::EnsureLogin,
+        IpcCommand::RecordDiscordMuteKey,
+        IpcCommand::SetDiscordMutePaused { paused: true },
+        IpcCommand::ReportParsec {
+            guests: vec!["Ana".into()],
+        },
     ];
 
     for command in commands {
@@ -35,6 +45,7 @@ fn ipc_request_json_shape_is_tagged_by_type() {
         IpcCommand::ApplyProfile {
             name: "dev-pessoal".to_string(),
             dry_run: false,
+            force: false,
         },
     );
     let value = serde_json::to_value(&request).unwrap();
@@ -43,6 +54,7 @@ fn ipc_request_json_shape_is_tagged_by_type() {
     assert_eq!(value["command"]["type"], "apply_profile");
     assert_eq!(value["command"]["name"], "dev-pessoal");
     assert_eq!(value["command"]["dry_run"], false);
+    assert_eq!(value["command"]["force"], false);
     assert!(value["command"].get("kind").is_none());
 
     let old_tag: Result<IpcRequest, _> = serde_json::from_str(
