@@ -10,6 +10,8 @@ pub enum NotifyError {
     Client(String),
     #[error("erro de rede ao contatar o Telegram: {0}")]
     Network(String),
+    #[error("resposta inválida da API do Telegram")]
+    InvalidResponse,
     #[error("Telegram respondeu HTTP {status}")]
     HttpStatus { status: u16 },
     #[error("API do Telegram rejeitou a mensagem")]
@@ -23,9 +25,25 @@ pub enum NotifyError {
 impl NotifyError {
     pub fn is_retryable(&self) -> bool {
         match self {
-            NotifyError::Network(_) => true,
+            NotifyError::Network(_) | NotifyError::InvalidResponse => true,
             NotifyError::HttpStatus { status } => *status >= 500 || *status == 429,
             _ => false,
         }
+    }
+
+    /// Erros permanentes específicos da mensagem: removem só aquele item da fila.
+    pub fn is_message_rejection(&self) -> bool {
+        match self {
+            NotifyError::ApiRejected => true,
+            NotifyError::HttpStatus { status } => *status == 400,
+            _ => false,
+        }
+    }
+
+    pub fn is_auth_error(&self) -> bool {
+        matches!(
+            self,
+            NotifyError::HttpStatus { status } if *status == 401 || *status == 403
+        )
     }
 }

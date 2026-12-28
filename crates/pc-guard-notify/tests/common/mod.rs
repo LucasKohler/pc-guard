@@ -4,7 +4,7 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, Once};
 use std::thread;
 use std::time::Duration;
 
@@ -308,6 +308,16 @@ pub fn notifier_for(
     max_retries: u32,
     base_backoff: Duration,
 ) -> TelegramNotifier {
+    // Mantém os callsites de tracing habilitados mesmo em testes paralelos que
+    // não instalam um subscriber com escopo.
+    static GLOBAL_TRACING: Once = Once::new();
+    GLOBAL_TRACING.call_once(|| {
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(std::io::sink)
+            .finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    });
     let settings = test_settings(server_url, queue_path, max_retries, base_backoff);
     TelegramNotifier::new(
         pc_guard_notify::TelegramCredentials::new(token, chat_id),

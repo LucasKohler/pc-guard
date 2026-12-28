@@ -21,7 +21,7 @@ fn assert_auth_error_redacts_token(status: u16, description: &str) {
         &queue_path,
         SECRET_TOKEN,
         "424242",
-        0,
+        2,
         Duration::ZERO,
     );
 
@@ -64,7 +64,11 @@ fn assert_auth_error_redacts_token(status: u16, description: &str) {
     );
 
     let requests = server.requests();
-    assert_eq!(requests.len(), 1, "falha permanente não deveria repetir");
+    assert_eq!(
+        requests.len(),
+        1,
+        "falha de autenticação não deveria repetir mesmo com retries disponíveis"
+    );
     assert!(
         requests[0].path.contains(SECRET_TOKEN),
         "token deveria ser usado no caminho da API, não no log"
