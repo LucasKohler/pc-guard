@@ -1,0 +1,15 @@
+[package]
+name = "pc-guard-telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pc-guard-core = { path = "../pc-guard-core" }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+reqwest = { workspace = true, features = ["blocking"] }
+nvml-wrapper = { workspace = true }
