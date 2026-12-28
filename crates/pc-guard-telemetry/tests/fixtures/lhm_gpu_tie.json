@@ -1,0 +1,40 @@
+{
+  "Text": "Sensor",
+  "Children": [
+    {
+      "Text": "PC",
+      "Children": [
+        {
+          "Text": "NVIDIA GeForce RTX 4070",
+          "Children": [
+            {
+              "Text": "Temperatures",
+              "Children": [
+                {
+                  "Text": "GPU Core",
+                  "Value": "55.0 °C",
+                  "SensorId": "/gpu-nvidia/0/temperature/0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Text": "NVIDIA GeForce RTX 4070",
+          "Children": [
+            {
+              "Text": "Temperatures",
+              "Children": [
+                {
+                  "Text": "GPU Core",
+                  "Value": "63.0 °C",
+                  "SensorId": "/gpu-nvidia/1/temperature/0"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
