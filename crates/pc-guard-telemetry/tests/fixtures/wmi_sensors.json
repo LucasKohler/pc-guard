@@ -1,0 +1,30 @@
+[
+  {
+    "Identifier": "/amdcpu/0/temperature/2",
+    "Name": "CPU Package",
+    "SensorType": "Temperature",
+    "Value": 64.5,
+    "InstanceName": "AMD Ryzen 7 7800X3D"
+  },
+  {
+    "Identifier": "/gpu-nvidia/0/temperature/0",
+    "Name": "GPU Core",
+    "SensorType": "Temperature",
+    "Value": 58.5,
+    "InstanceName": "NVIDIA GeForce RTX 4070 Ti"
+  },
+  {
+    "Identifier": "/lpc/nct6798d/fan/1",
+    "Name": "CPU Fan",
+    "SensorType": "Fan",
+    "Value": 1200.0,
+    "InstanceName": "Nuvoton NCT6798D"
+  },
+  {
+    "Identifier": "/lpc/nct6798d/fan/2",
+    "Name": "Fan #2",
+    "SensorType": "Fan",
+    "Value": 950.0,
+    "InstanceName": "Nuvoton NCT6798D"
+  }
+]
