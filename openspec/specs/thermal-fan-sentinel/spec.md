@@ -33,12 +33,20 @@ O sistema MUST avaliar as temperaturas coletadas contra limiares configuráveis 
 - **THEN** o sistema retorna o componente ao estado normal e opcionalmente envia notificação de normalização quando habilitada na configuração
 
 ### Requirement: Detecção de falha de ventoinha
-O sistema MUST detectar ventoinhas críticas em 0 RPM quando o componente monitorado estiver acima de uma temperatura mínima configurada (evitando falsos positivos em modo zero-RPM ocioso).
+O sistema MUST detectar ventoinhas críticas em 0 RPM quando o componente monitorado estiver acima de uma temperatura mínima configurada (evitando falsos positivos em modo zero-RPM ocioso). Headers de placa-mãe desconectados ou nunca utilizados, que o LibreHardwareMonitor reporta permanentemente como 0 RPM, MUST NOT ser tratados como falha.
 
 #### Scenario: Ventoinha em 0 RPM sob temperatura elevada
-- **WHEN** uma ventoinha monitorada registra 0 RPM enquanto a temperatura associada está acima do limiar de guarda configurado por ciclos consecutivos
+- **WHEN** uma ventoinha monitorada que já foi observada girando (RPM > 0) registra 0 RPM enquanto a temperatura associada está acima do limiar de guarda configurado por ciclos consecutivos
 - **THEN** o sistema dispara alerta crítico de possível falha de ventoinha no Telegram
 
 #### Scenario: Ventoinha em 0 RPM em repouso térmico
 - **WHEN** uma ventoinha registra 0 RPM com temperatura abaixo do limiar de guarda configurado
 - **THEN** o sistema não dispara alerta de falha
+
+#### Scenario: Header desconectado permanece em 0 RPM sob temperatura elevada
+- **WHEN** um header de ventoinha permanece em 0 RPM sem nunca ter sido observado girando, mesmo com a temperatura acima do limiar de guarda
+- **THEN** o sistema não dispara alerta de falha e o status de saúde permanece ok se as demais ventoinhas e temperaturas estiverem normais
+
+#### Scenario: Ventoinha conectada para de girar sob carga
+- **WHEN** uma ventoinha previamente observada com RPM maior que zero cai para 0 RPM sob temperatura acima da guarda, enquanto headers ociosos continuam em 0 RPM
+- **THEN** o sistema alerta apenas a ventoinha que parou e não trata os headers nunca vistos girando como falha
