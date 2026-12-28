@@ -263,6 +263,81 @@ async fn daemon_error_response_returns_nonzero_with_message() {
 }
 
 #[tokio::test]
+async fn hanging_daemon_times_out_and_returns_nonzero_with_clear_message() {
+    // Mock: simula daemon que aceita a conexão e nunca responde; falha difícil de provocar sem o daemon real.
+    let pipe = unique_pipe_name();
+    let mut listener = NamedPipeListener::bind(&pipe).expect("criar Named Pipe mock");
+    let server = tokio::spawn(async move {
+        let conn = listener.accept().await.expect("aceitar conexão do CLI");
+        let (read_half, write_half) = tokio::io::split(conn);
+        let mut reader = tokio::io::BufReader::new(read_half);
+        let _ = pc_guard_ipc::read_raw_line(&mut reader).await;
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        drop(write_half);
+    });
+
+    let out = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_pc-guard"))
+            .env("PC_GUARD_IPC_TIMEOUT_MS", "250")
+            .arg("--pipe")
+            .arg(&pipe)
+            .arg("status")
+            .output(),
+    )
+    .await
+    .expect("timeout aguardando o CLI encerrar")
+    .expect("executar pc-guard");
+    server.abort();
+
+    assert!(
+        !out.status.success(),
+        "daemon que não responde deve fazer o CLI sair com erro"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("tempo limite")
+            && stderr.contains("Named Pipe")
+            && stderr.contains("pc-guard-cli-test-"),
+        "mensagem clara de timeout citando o pipe: {stderr}"
+    );
+    assert!(
+        stderr.contains("250"),
+        "mensagem deve informar o tempo limite configurado: {stderr}"
+    );
+}
+
+#[tokio::test]
+async fn config_reload_rejects_config_option_without_contacting_pipe() {
+    let pipe = unique_pipe_name();
+    let config_path = std::env::temp_dir().join("pc-guard-config-nao-usada.toml");
+    let out = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_pc-guard"))
+            .arg("--pipe")
+            .arg(&pipe)
+            .arg("--config")
+            .arg(&config_path)
+            .args(["config", "reload"])
+            .output(),
+    )
+    .await
+    .expect("timeout executando pc-guard")
+    .expect("executar pc-guard");
+
+    assert!(!out.status.success(), "config reload --config deve falhar");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("config reload") && stderr.contains("--config"),
+        "erro deve explicar que config reload não aceita --config: {stderr}"
+    );
+    assert!(
+        !stderr.contains("Named Pipe"),
+        "deve rejeitar --config antes de tentar conectar ao pipe: {stderr}"
+    );
+}
+
+#[tokio::test]
 async fn unavailable_named_pipe_returns_nonzero_with_clear_message() {
     let pipe = unique_pipe_name();
     let out = tokio::time::timeout(

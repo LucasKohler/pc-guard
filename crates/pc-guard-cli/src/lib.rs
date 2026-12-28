@@ -1,6 +1,8 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use pc_guard_core::config::{AppConfig, ConfigError};
@@ -11,7 +13,11 @@ use thiserror::Error;
 
 pub const SERVICE_NAME: &str = "pc-guard";
 
+const DEFAULT_IPC_TIMEOUT: Duration = Duration::from_secs(5);
+const IPC_TIMEOUT_ENV: &str = "PC_GUARD_IPC_TIMEOUT_MS";
+
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Parser, PartialEq)]
 #[command(
@@ -131,6 +137,11 @@ pub enum CliError {
         source: IpcError,
     },
 
+    #[error(
+        "tempo limite de {timeout_ms} ms excedido aguardando resposta do daemon pelo Named Pipe '{pipe}'"
+    )]
+    IpcTimeout { pipe: String, timeout_ms: u64 },
+
     #[error("o daemon retornou erro: {message}")]
     Daemon { message: String },
 
@@ -144,6 +155,11 @@ pub enum CliError {
     #[error("configuração já existe em '{path}'; use --force para sobrescrever")]
     ConfigExists { path: PathBuf },
 
+    #[error(
+        "config reload não aceita --config ('{path}'): o daemon recarrega o próprio arquivo configurado nele; remova --config"
+    )]
+    ConfigReloadWithConfig { path: PathBuf },
+
     #[error("{0}")]
     ConfigIo(String),
 
@@ -155,22 +171,22 @@ pub enum CliError {
 }
 
 impl Cli {
-    pub fn config_path(&self) -> Result<PathBuf, CliError> {
-        match &self.config {
-            Some(path) => Ok(path.clone()),
-            None => default_config_path().ok_or_else(|| {
-                CliError::ConfigIo(
-                    "não foi possível determinar o diretório de configuração; use --config <PATH>"
-                        .to_string(),
-                )
-            }),
-        }
+    pub fn config_path(&self) -> PathBuf {
+        self.config
+            .clone()
+            .unwrap_or_else(default_config_path)
     }
 }
 
-pub fn default_config_path() -> Option<PathBuf> {
-    directories::ProjectDirs::from("com", "Kohler", "pc-guard")
-        .map(|dirs| dirs.config_dir().join("config.toml"))
+pub fn default_config_path() -> PathBuf {
+    program_data_dir().join("pc-guard").join("config.toml")
+}
+
+fn program_data_dir() -> PathBuf {
+    std::env::var_os("PROGRAMDATA")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
 }
 
 pub fn run(cli: Cli) -> Result<(), CliError> {
@@ -225,6 +241,11 @@ pub async fn run_async(cli: Cli) -> Result<(), CliError> {
             }
             ConfigAction::Validate => handle_config_validate(config.as_deref()),
             ConfigAction::Reload => {
+                if let Some(path) = config.as_deref() {
+                    return Err(CliError::ConfigReloadWithConfig {
+                        path: path.to_path_buf(),
+                    });
+                }
                 let payload = send_ipc(&pipe, IpcCommand::ReloadConfig).await?;
                 print_payload(payload, "Configuração recarregada.")
             }
@@ -237,20 +258,14 @@ pub async fn run_async(cli: Cli) -> Result<(), CliError> {
     }
 }
 
-fn handle_config_init(config: Option<&Path>, force: bool) -> Result<(), CliError> {
-    let path = match config {
-        Some(path) => path.to_path_buf(),
-        None => default_config_path().ok_or_else(|| {
-            CliError::ConfigIo(
-                "não foi possível determinar o diretório de configuração; use --config <PATH>"
-                    .to_string(),
-            )
-        })?,
-    };
+fn resolve_config_path(config: Option<&Path>) -> PathBuf {
+    config
+        .map(Path::to_path_buf)
+        .unwrap_or_else(default_config_path)
+}
 
-    if path.exists() && !force {
-        return Err(CliError::ConfigExists { path });
-    }
+fn handle_config_init(config: Option<&Path>, force: bool) -> Result<(), CliError> {
+    let path = resolve_config_path(config);
 
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|err| {
@@ -274,26 +289,128 @@ fn handle_config_init(config: Option<&Path>, force: bool) -> Result<(), CliError
         toml.push('\n');
     }
 
-    fs::write(&path, toml).map_err(|err| {
-        CliError::ConfigIo(format!(
-            "não foi possível escrever '{}': {err}",
-            path.display()
-        ))
-    })?;
+    write_config_file(&path, &toml, force)?;
     println!("Configuração criada em {}", path.display());
     Ok(())
 }
 
-fn handle_config_validate(config: Option<&Path>) -> Result<(), CliError> {
-    let path = match config {
-        Some(path) => path.to_path_buf(),
-        None => default_config_path().ok_or_else(|| {
-            CliError::ConfigIo(
-                "não foi possível determinar o diretório de configuração; use --config <PATH>"
-                    .to_string(),
-            )
-        })?,
+fn write_config_file(path: &Path, content: &str, force: bool) -> Result<(), CliError> {
+    if force {
+        write_config_atomic_replace(path, content)
+    } else {
+        write_config_create_new(path, content)
+    }
+}
+
+fn write_config_create_new(path: &Path, content: &str) -> Result<(), CliError> {
+    let mut file = match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(CliError::ConfigExists {
+                path: path.to_path_buf(),
+            });
+        }
+        Err(err) => {
+            return Err(CliError::ConfigIo(format!(
+                "não foi possível criar '{}': {err}",
+                path.display()
+            )));
+        }
     };
+
+    let write_result = (|| -> std::io::Result<()> {
+        file.write_all(content.as_bytes())?;
+        file.flush()?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(path);
+        return Err(CliError::ConfigIo(format!(
+            "não foi possível gravar '{}': {err}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn write_config_atomic_replace(path: &Path, content: &str) -> Result<(), CliError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| {
+            CliError::ConfigIo(format!(
+                "caminho de configuração inválido (sem nome de arquivo): '{}'",
+                path.display()
+            ))
+        })?
+        .to_string_lossy()
+        .into_owned();
+
+    let (mut file, temp_path) = create_unique_temp_file(&parent, &file_name)?;
+    let write_result = (|| -> std::io::Result<()> {
+        file.write_all(content.as_bytes())?;
+        file.flush()?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(CliError::ConfigIo(format!(
+            "não foi possível gravar arquivo temporário para '{}': {err}",
+            path.display()
+        )));
+    }
+
+    if let Err(err) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(CliError::ConfigIo(format!(
+            "não foi possível substituir '{}' atomicamente: {err}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn create_unique_temp_file(parent: &Path, file_name: &str) -> Result<(fs::File, PathBuf), CliError> {
+    for _ in 0..32 {
+        let unique = TEMP_FILE_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let temp_path = parent.join(format!(
+            ".{file_name}.{}.{}.tmp",
+            std::process::id(),
+            unique
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(file) => return Ok((file, temp_path)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(CliError::ConfigIo(format!(
+                    "não foi possível criar arquivo temporário em '{}': {err}",
+                    parent.display()
+                )));
+            }
+        }
+    }
+    Err(CliError::ConfigIo(format!(
+        "não foi possível criar arquivo temporário único em '{}'",
+        parent.display()
+    )))
+}
+
+fn handle_config_validate(config: Option<&Path>) -> Result<(), CliError> {
+    let path = resolve_config_path(config);
 
     let parsed = AppConfig::load(&path).map_err(|source| CliError::Config {
         path: path.clone(),
@@ -307,7 +424,34 @@ fn handle_config_validate(config: Option<&Path>) -> Result<(), CliError> {
     Ok(())
 }
 
+fn configured_ipc_timeout() -> Duration {
+    std::env::var(IPC_TIMEOUT_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_IPC_TIMEOUT)
+}
+
 async fn send_ipc(pipe: &str, command: IpcCommand) -> Result<Option<Value>, CliError> {
+    send_ipc_with_timeout(pipe, command, configured_ipc_timeout()).await
+}
+
+pub async fn send_ipc_with_timeout(
+    pipe: &str,
+    command: IpcCommand,
+    timeout: Duration,
+) -> Result<Option<Value>, CliError> {
+    match tokio::time::timeout(timeout, send_ipc_inner(pipe, command)).await {
+        Ok(result) => result,
+        Err(_) => Err(CliError::IpcTimeout {
+            pipe: pipe.to_string(),
+            timeout_ms: timeout.as_millis() as u64,
+        }),
+    }
+}
+
+async fn send_ipc_inner(pipe: &str, command: IpcCommand) -> Result<Option<Value>, CliError> {
     let stream = connect_named_pipe(pipe)
         .await
         .map_err(|source| CliError::PipeUnavailable {
@@ -390,12 +534,7 @@ fn handle_service(action: ServiceAction) -> Result<(), CliError> {
                 Some(path) => path,
                 None => default_service_binary()?,
             };
-            if !binary.is_file() {
-                return Err(CliError::Service(format!(
-                    "executável do daemon não encontrado em '{}'; use --binary <PATH>",
-                    binary.display()
-                )));
-            }
+            let binary = absolutize_service_binary(&binary)?;
 
             let manager = ServiceManager::local_computer(
                 None::<&str>,
@@ -454,9 +593,50 @@ fn handle_service(action: ServiceAction) -> Result<(), CliError> {
                     ))
                 })?;
 
-            if let Ok(status) = service.query_status() {
-                if status.current_state != ServiceState::Stopped {
-                    let _ = service.stop();
+            let status = service.query_status().map_err(|err| {
+                CliError::Service(format!(
+                    "não foi possível consultar o estado do serviço '{}' antes de removê-lo: {err}",
+                    SERVICE_NAME
+                ))
+            })?;
+            let mut deletion_pending = false;
+            if status.current_state != ServiceState::Stopped {
+                match service.stop() {
+                    Ok(_) => {
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(5);
+                        loop {
+                            match service.query_status() {
+                                Ok(current)
+                                    if current.current_state == ServiceState::Stopped =>
+                                {
+                                    break;
+                                }
+                                Ok(_) if std::time::Instant::now() >= deadline => {
+                                    deletion_pending = true;
+                                    break;
+                                }
+                                Ok(_) => {
+                                    std::thread::sleep(std::time::Duration::from_millis(100));
+                                }
+                                Err(err) if is_service_not_active(&err) => break,
+                                Err(_) if std::time::Instant::now() >= deadline => {
+                                    deletion_pending = true;
+                                    break;
+                                }
+                                Err(_) => {
+                                    std::thread::sleep(std::time::Duration::from_millis(100));
+                                }
+                            }
+                        }
+                    }
+                    Err(err) if is_service_not_active(&err) => {}
+                    Err(err) => {
+                        return Err(CliError::Service(format!(
+                            "não foi possível parar o serviço '{}' antes de removê-lo: {err}",
+                            SERVICE_NAME
+                        )));
+                    }
                 }
             }
 
@@ -466,7 +646,16 @@ fn handle_service(action: ServiceAction) -> Result<(), CliError> {
                     SERVICE_NAME
                 ))
             })?;
-            println!("Serviço '{}' removido.", SERVICE_NAME);
+            remove_tray_autostart_entries();
+
+            if deletion_pending {
+                println!(
+                    "Serviço '{}' marcado para exclusão; a remoção ficará pendente até o serviço parar.",
+                    SERVICE_NAME
+                );
+            } else {
+                println!("Serviço '{}' removido.", SERVICE_NAME);
+            }
             Ok(())
         }
         ServiceAction::Status => {
@@ -514,6 +703,88 @@ fn default_service_binary() -> Result<PathBuf, CliError> {
 }
 
 #[cfg(windows)]
+fn absolutize_service_binary(path: &Path) -> Result<PathBuf, CliError> {
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|err| {
+                CliError::Service(format!(
+                    "não foi possível obter o diretório atual para resolver '{}': {err}",
+                    path.display()
+                ))
+            })?
+            .join(path)
+    };
+
+    if !candidate.is_file() {
+        return Err(CliError::Service(format!(
+            "executável do daemon não encontrado em '{}'; use --binary <PATH>",
+            candidate.display()
+        )));
+    }
+
+    let canonical = fs::canonicalize(&candidate).map_err(|err| {
+        CliError::Service(format!(
+            "não foi possível resolver o caminho absoluto de '{}': {err}",
+            candidate.display()
+        ))
+    })?;
+    Ok(strip_windows_verbatim_prefix(canonical))
+}
+
+#[cfg(windows)]
+fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
+#[cfg(windows)]
+fn is_service_not_active(err: &windows_service::Error) -> bool {
+    match err {
+        windows_service::Error::Winapi(io_err) => io_err.raw_os_error() == Some(1062),
+        _ => {
+            let text = format!("{err} {err:?}").to_lowercase();
+            text.contains("1062") || text.contains("not active") || text.contains("not_active")
+        }
+    }
+}
+
+#[cfg(windows)]
+fn remove_tray_autostart_entries() {
+    let mut paths = Vec::new();
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        paths.push(
+            PathBuf::from(appdata)
+                .join(r"Microsoft\Windows\Start Menu\Programs\Startup\pc-guard-tray.lnk"),
+        );
+    }
+    paths.push(
+        program_data_dir()
+            .join(r"Microsoft\Windows\Start Menu\Programs\Startup\pc-guard-tray.lnk"),
+    );
+
+    for path in paths {
+        match fs::remove_file(&path) {
+            Ok(()) => println!("Atalho de autostart removido: {}", path.display()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => eprintln!(
+                "aviso: não foi possível remover o atalho '{}': {err}",
+                path.display()
+            ),
+        }
+    }
+}
+
+#[cfg(windows)]
 fn state_label(state: windows_service::service::ServiceState) -> &'static str {
     use windows_service::service::ServiceState;
 
@@ -533,4 +804,77 @@ fn handle_service(_action: ServiceAction) -> Result<(), CliError> {
     Err(CliError::Service(
         "gerenciamento de serviço disponível apenas no Windows".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_path_uses_programdata_env_and_windows_fallback() {
+        let previous = std::env::var_os("PROGRAMDATA");
+        let temp = tempfile::tempdir().expect("tempdir");
+        let custom = temp.path().join("ProgramDataCustom");
+
+        std::env::set_var("PROGRAMDATA", &custom);
+        assert_eq!(
+            default_config_path(),
+            custom.join("pc-guard").join("config.toml")
+        );
+
+        std::env::remove_var("PROGRAMDATA");
+        let expected_fallback = PathBuf::from(r"C:\ProgramData")
+            .join("pc-guard")
+            .join("config.toml");
+        assert_eq!(default_config_path(), expected_fallback);
+
+        std::env::set_var("PROGRAMDATA", "");
+        assert_eq!(default_config_path(), expected_fallback);
+
+        match previous {
+            Some(value) => std::env::set_var("PROGRAMDATA", value),
+            None => std::env::remove_var("PROGRAMDATA"),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn absolutize_service_binary_resolves_and_strips_verbatim_prefix() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("pc-guard-daemon.exe");
+        fs::write(&exe, b"stub").expect("escrever stub");
+
+        let resolved = absolutize_service_binary(&exe).expect("resolver executável");
+        assert!(resolved.is_absolute());
+        assert!(
+            !resolved.to_string_lossy().starts_with(r"\\?"),
+            "prefixo verbatim não removido: {}",
+            resolved.display()
+        );
+        assert_eq!(
+            resolved.file_name().and_then(|name| name.to_str()),
+            Some("pc-guard-daemon.exe")
+        );
+
+        let missing = dir.path().join("missing.exe");
+        let err = absolutize_service_binary(&missing).expect_err("executável ausente deve falhar");
+        assert!(err.to_string().contains("não encontrado"), "{err}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn strip_windows_verbatim_prefix_handles_regular_and_unc_paths() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(PathBuf::from(
+                r"\\?\C:\ProgramData\pc-guard\pc-guard-daemon.exe"
+            )),
+            PathBuf::from(r"C:\ProgramData\pc-guard\pc-guard-daemon.exe")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(PathBuf::from(
+                r"\\?\UNC\server\share\pc-guard-daemon.exe"
+            )),
+            PathBuf::from(r"\\server\share\pc-guard-daemon.exe")
+        );
+    }
 }
