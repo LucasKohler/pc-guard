@@ -1,0 +1,15 @@
+[package]
+name = "pc-guard-power"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pc-guard-core = { path = "../pc-guard-core" }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_EventLog"] }

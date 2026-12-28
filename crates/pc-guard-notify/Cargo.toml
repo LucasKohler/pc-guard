@@ -1,0 +1,20 @@
+[package]
+name = "pc-guard-notify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pc-guard-core = { path = "../pc-guard-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+reqwest = { workspace = true, features = ["json", "rustls-tls", "blocking"] }
+
+[dev-dependencies]
+tokio = { workspace = true }
+tempfile = { workspace = true }
+tracing-subscriber = { workspace = true }
