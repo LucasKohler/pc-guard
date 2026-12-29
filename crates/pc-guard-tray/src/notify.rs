@@ -1,7 +1,7 @@
-/// Balão da bandeja na sessão do usuário (Sessão 1).
-///
-/// `tray-icon` 0.14 não expõe HWND/uID; localizamos o ícone pela classe
-/// `tray_icon_app` e por `Shell_NotifyIconGetRect`.
+//! Balão da bandeja na sessão do usuário (Sessão 1).
+//!
+//! `tray-icon` 0.14 não expõe HWND/uID; localizamos o ícone pela classe
+//! `tray_icon_app` e por `Shell_NotifyIconGetRect`.
 
 #[cfg(windows)]
 pub fn show_balloon(title: &str, body: &str, error: bool) {

@@ -67,6 +67,7 @@ jobs:
           go-version-file: go.mod
       - name: Validador completo
         if: steps.escopo.outputs.codigo == 'true' && hashFiles('Cargo.toml') != ''
+        shell: bash
         run: |
           rustup component add clippy
           cargo clippy --workspace --all-targets -- -D warnings

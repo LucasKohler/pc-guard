@@ -129,7 +129,7 @@ impl NativeTrayMenu {
         self.discord_status.set_text(model.discord_status.as_str());
         sync_fixed_entry(&self.discord_pause, &model.discord_pause);
         sync_fixed_entry(&self.discord_record, &model.discord_record);
-        let _ = self.parsec_status.set_text(model.parsec_status.as_str());
+        self.parsec_status.set_text(model.parsec_status.as_str());
         sync_fixed_entry(&self.quit, &model.quit);
 
         let names_match = self.profile_names.len() == model.profiles.len()
