@@ -57,9 +57,8 @@ fn ipc_request_json_shape_is_tagged_by_type() {
     assert_eq!(value["command"]["force"], false);
     assert!(value["command"].get("kind").is_none());
 
-    let old_tag: Result<IpcRequest, _> = serde_json::from_str(
-        r#"{"version":1,"id":"abc","command":{"kind":"get_status"}}"#,
-    );
+    let old_tag: Result<IpcRequest, _> =
+        serde_json::from_str(r#"{"version":1,"id":"abc","command":{"kind":"get_status"}}"#);
     assert!(old_tag.is_err(), "tag kind antigo não deve ser aceito");
 }
 
@@ -69,10 +68,7 @@ fn send_test_alert_accepts_omitted_message() {
         r#"{"version":1,"id":"alerta-1","command":{"type":"send_test_alert"}}"#,
     )
     .unwrap();
-    assert_eq!(
-        decoded.command,
-        IpcCommand::SendTestAlert { message: None }
-    );
+    assert_eq!(decoded.command, IpcCommand::SendTestAlert { message: None });
 
     let with_message: IpcRequest = serde_json::from_str(
         r#"{"version":1,"id":"alerta-2","command":{"type":"send_test_alert","message":"oi"}}"#,
@@ -97,8 +93,7 @@ fn ipc_response_success_and_error_roundtrip() {
     assert_eq!(ok.payload, Some(json!({"temps": [50, 60]})));
     assert!(ok.error.is_none());
 
-    let decoded: IpcResponse =
-        serde_json::from_str(&serde_json::to_string(&ok).unwrap()).unwrap();
+    let decoded: IpcResponse = serde_json::from_str(&serde_json::to_string(&ok).unwrap()).unwrap();
     assert_eq!(decoded, ok);
 
     let err = IpcResponse::error(&request, "perfil inexistente");

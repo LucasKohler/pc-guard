@@ -302,14 +302,14 @@ impl ProfileManager {
             }
         }
         for app in &profile.launch_apps {
-            if app.executable.contains('/') || app.executable.contains('\\') {
-                if !Path::new(&app.executable).is_file() {
-                    return Err(ProfilesError::MissingExecutable {
-                        name: app.name.clone(),
-                        path: app.executable.clone(),
-                    }
-                    .into());
+            if (app.executable.contains('/') || app.executable.contains('\\'))
+                && !Path::new(&app.executable).is_file()
+            {
+                return Err(ProfilesError::MissingExecutable {
+                    name: app.name.clone(),
+                    path: app.executable.clone(),
                 }
+                .into());
             }
         }
         Ok(())

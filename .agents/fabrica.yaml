@@ -1,0 +1,27 @@
+# Lido pelo eng-fluxo (classificar_risco e provar_falha), sempre da branch base.
+risco:
+  ipc named pipe do serviço/daemon:
+    - crates/pc-guard-ipc/**
+    - crates/pc-guard-service/src/daemon.rs
+    - crates/pc-guard-cli/src/lib.rs
+    - crates/pc-guard-tray/src/transport.rs
+  instalação do serviço Windows:
+    - crates/pc-guard-service/src/windows_service.rs
+    - crates/pc-guard-service/src/args.rs
+    - crates/pc-guard-cli/src/lib.rs
+  encerramento de processos nos modos:
+    - crates/pc-guard-modes/src/engine.rs
+    - crates/pc-guard-modes/src/windows.rs
+    - crates/pc-guard-profiles/src/manager.rs
+    - crates/pc-guard-profiles/src/windows.rs
+  troca de modo de monitor:
+    - crates/pc-guard-modes/src/display.rs
+    - crates/pc-guard-modes/src/windows.rs
+    - crates/pc-guard-profiles/src/windows.rs
+  parsing de configuração:
+    - crates/pc-guard-core/src/config.rs
+    - crates/pc-guard-core/src/modes.rs
+gerados:
+  - target/**
+provas:
+  .: cargo test

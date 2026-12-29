@@ -24,7 +24,11 @@ fn config_init_creates_valid_default_config_in_nested_temp_dir() {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(path.exists(), "config.toml não foi criado em {}", path.display());
+    assert!(
+        path.exists(),
+        "config.toml não foi criado em {}",
+        path.display()
+    );
 
     let text = fs::read_to_string(&path).expect("ler config criada");
     let loaded = AppConfig::from_toml_str(&text).expect("config gerada deve ser TOML válido");
@@ -102,7 +106,9 @@ fn config_init_without_force_uses_create_new_with_single_winner() {
         .spawn()
         .expect("iniciar segundo config init");
 
-    let first_out = first.wait_with_output().expect("aguardar primeiro config init");
+    let first_out = first
+        .wait_with_output()
+        .expect("aguardar primeiro config init");
     let second_out = second
         .wait_with_output()
         .expect("aguardar segundo config init");
@@ -208,10 +214,7 @@ fn config_init_force_failure_preserves_target_and_cleans_temp_file() {
         "substituir diretório existente deve falhar"
     );
     assert!(target.is_dir(), "alvo original deve permanecer intacto");
-    assert_eq!(
-        fs::read_to_string(&marker).expect("ler marcador"),
-        "manter"
-    );
+    assert_eq!(fs::read_to_string(&marker).expect("ler marcador"), "manter");
 
     let names: Vec<String> = fs::read_dir(dir.path())
         .expect("listar diretório temporário")

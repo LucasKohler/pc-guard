@@ -10,7 +10,8 @@ use crate::error::IpcError;
 use crate::transport::{read_raw_line, write_ndjson};
 
 pub trait RequestHandler: Send + Sync {
-    fn handle(&self, request: IpcRequest) -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>>;
+    fn handle(&self, request: IpcRequest)
+        -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>>;
 }
 
 pub struct FnHandler<F>(F);
@@ -35,7 +36,10 @@ where
     F: Fn(IpcRequest) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = IpcResponse> + Send + 'static,
 {
-    fn handle(&self, request: IpcRequest) -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>> {
+    fn handle(
+        &self,
+        request: IpcRequest,
+    ) -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>> {
         Box::pin((self.0)(request))
     }
 }
@@ -44,7 +48,10 @@ impl<H> RequestHandler for Arc<H>
 where
     H: RequestHandler + ?Sized,
 {
-    fn handle(&self, request: IpcRequest) -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>> {
+    fn handle(
+        &self,
+        request: IpcRequest,
+    ) -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>> {
         (**self).handle(request)
     }
 }

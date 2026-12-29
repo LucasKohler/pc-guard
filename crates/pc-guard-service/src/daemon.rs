@@ -436,28 +436,22 @@ impl Daemon {
         tasks.spawn(parsec_loop(Arc::clone(&inner)));
 
         let mut result: Result<()> = Ok(());
-        loop {
-            tokio::select! {
-                _ = wait_for_shutdown(&mut shutdown_rx) => break,
-                joined = tasks.join_next() => {
-                    match joined {
-                        Some(Ok(Ok(()))) => {
-                            if *shutdown_rx.borrow() {
-                                break;
-                            }
+        tokio::select! {
+            _ = wait_for_shutdown(&mut shutdown_rx) => {}
+            joined = tasks.join_next() => {
+                match joined {
+                    Some(Ok(Ok(()))) => {
+                        if !*shutdown_rx.borrow() {
                             result = Err(anyhow!("tarefa interna do daemon encerrou inesperadamente"));
-                            break;
                         }
-                        Some(Ok(Err(err))) => {
-                            result = Err(err);
-                            break;
-                        }
-                        Some(Err(err)) => {
-                            result = Err(anyhow!("tarefa interna do daemon falhou: {err}"));
-                            break;
-                        }
-                        None => break,
                     }
+                    Some(Ok(Err(err))) => {
+                        result = Err(err);
+                    }
+                    Some(Err(err)) => {
+                        result = Err(anyhow!("tarefa interna do daemon falhou: {err}"));
+                    }
+                    None => {}
                 }
             }
         }

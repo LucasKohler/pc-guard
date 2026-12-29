@@ -102,7 +102,12 @@ impl<'a, H: ModeHost> ModeEngine<'a, H> {
         Ok(warnings)
     }
 
-    pub fn enter_game(&mut self, state: &mut State, force: bool, dry_run: bool) -> Result<ModeOutcome> {
+    pub fn enter_game(
+        &mut self,
+        state: &mut State,
+        force: bool,
+        dry_run: bool,
+    ) -> Result<ModeOutcome> {
         let warnings = self.game_warnings()?;
         if !force && !warnings.is_empty() {
             return Ok(ModeOutcome {
@@ -134,7 +139,11 @@ impl<'a, H: ModeHost> ModeEngine<'a, H> {
             .filter(|piece| piece.kind == PieceKind::App && !piece.launch_only)
             .cloned()
             .collect();
-        let last: Vec<PieceConfig> = apps.iter().filter(|piece| piece.close_last).cloned().collect();
+        let last: Vec<PieceConfig> = apps
+            .iter()
+            .filter(|piece| piece.close_last)
+            .cloned()
+            .collect();
         let first: Vec<PieceConfig> = apps
             .iter()
             .filter(|piece| !piece.close_last)
@@ -290,9 +299,13 @@ impl<'a, H: ModeHost> ModeEngine<'a, H> {
         }
 
         if state.active_profile.as_deref() == Some("jogo") {
-            self.step(state, "Login no modo jogo: fechando o que abriu com o Windows...");
+            self.step(
+                state,
+                "Login no modo jogo: fechando o que abriu com o Windows...",
+            );
             let mut closed = Vec::new();
-            let deadline = self.host.now() + Duration::from_secs(self.config.login_sweep_secs.max(1));
+            let deadline =
+                self.host.now() + Duration::from_secs(self.config.login_sweep_secs.max(1));
             loop {
                 let processes = self.host.snapshot_processes()?;
                 let open_apps: Vec<PieceConfig> = self
@@ -300,13 +313,22 @@ impl<'a, H: ModeHost> ModeEngine<'a, H> {
                     .enabled_pieces()
                     .filter(|piece| piece.kind == PieceKind::App && !piece.launch_only)
                     .filter(|piece| {
-                        !piece_pids_excluding_preserved(piece, self.config, &processes, self.self_pid)
-                            .is_empty()
+                        !piece_pids_excluding_preserved(
+                            piece,
+                            self.config,
+                            &processes,
+                            self.self_pid,
+                        )
+                        .is_empty()
                     })
                     .cloned()
                     .collect();
                 if !open_apps.is_empty() {
-                    closed.extend(self.close_pieces(&open_apps, dry_run, &mut ModeOutcome::default())?);
+                    closed.extend(self.close_pieces(
+                        &open_apps,
+                        dry_run,
+                        &mut ModeOutcome::default(),
+                    )?);
                 }
                 let docker_piece = self
                     .config
@@ -458,8 +480,9 @@ impl<'a, H: ModeHost> ModeEngine<'a, H> {
                 Ok(None)
             }
             OpenBotNotify::Timeout => {
-                self.host
-                    .log("openbot: sem resposta em 20 s; seguindo (o pedido pode ou não ter chegado)");
+                self.host.log(
+                    "openbot: sem resposta em 20 s; seguindo (o pedido pode ou não ter chegado)",
+                );
                 Ok(None)
             }
         }
@@ -524,8 +547,7 @@ impl<'a, H: ModeHost> ModeEngine<'a, H> {
             ));
         }
         self.host.close_main_windows(&window_pids)?;
-        let deadline =
-            self.host.now() + Duration::from_secs(self.config.close_timeout_secs.max(1));
+        let deadline = self.host.now() + Duration::from_secs(self.config.close_timeout_secs.max(1));
         while self.host.now() < deadline {
             let mut still_open = false;
             let snapshot = self.host.snapshot_processes()?;
@@ -544,8 +566,7 @@ impl<'a, H: ModeHost> ModeEngine<'a, H> {
         }
         for piece in &open {
             let snapshot = self.host.snapshot_processes()?;
-            let rest =
-                piece_pids_excluding_preserved(piece, self.config, &snapshot, self.self_pid);
+            let rest = piece_pids_excluding_preserved(piece, self.config, &snapshot, self.self_pid);
             if !rest.is_empty() {
                 self.host.kill_processes(&rest)?;
                 self.host.log(&format!(
@@ -613,7 +634,9 @@ impl<'a, H: ModeHost> ModeEngine<'a, H> {
                 .actions
                 .push("hindsight: parando o container (docker compose stop)".to_string());
             if !dry_run {
-                let _ = self.host.docker_compose_stop(&self.config.hindsight.compose);
+                let _ = self
+                    .host
+                    .docker_compose_stop(&self.config.hindsight.compose);
             }
             outcome
                 .actions
@@ -668,7 +691,8 @@ impl<'a, H: ModeHost> ModeEngine<'a, H> {
             .actions
             .push("hindsight: subindo o container (docker compose up -d)".to_string());
         if !dry_run {
-            self.host.docker_compose_up(&self.config.hindsight.compose)?;
+            self.host
+                .docker_compose_up(&self.config.hindsight.compose)?;
             let health = self.config.hindsight.health.clone();
             if self.wait_until(240, |host| host.hindsight_healthy(&health)) {
                 self.host.log("hindsight: no ar (healthy)");

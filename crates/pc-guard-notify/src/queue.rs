@@ -64,12 +64,8 @@ pub(crate) fn save_queue(path: &Path, alerts: &[Alert]) -> Result<(), NotifyErro
         .and_then(|name| name.to_str())
         .unwrap_or("alert-queue.json");
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp_path = path.with_file_name(format!(
-        ".{}.{}.{}.tmp",
-        file_name,
-        std::process::id(),
-        seq
-    ));
+    let temp_path =
+        path.with_file_name(format!(".{}.{}.{}.tmp", file_name, std::process::id(), seq));
 
     let mut file = match File::create(&temp_path) {
         Ok(file) => file,

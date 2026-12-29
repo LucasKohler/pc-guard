@@ -101,20 +101,15 @@ impl Default for OpenBotConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PieceKind {
+    #[default]
     App,
     Docker,
     Task,
     Schedule,
     WindowsGameMode,
-}
-
-impl Default for PieceKind {
-    fn default() -> Self {
-        Self::App
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

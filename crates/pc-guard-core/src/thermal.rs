@@ -154,7 +154,7 @@ impl ThermalEngine {
         // Fan ausente na amostra interrompe a sequência de ciclos consecutivos.
         let present_ids: Vec<&str> = sample.fans.iter().map(|fan| fan.id.as_str()).collect();
         self.fan_trackers
-            .retain(|id, _| present_ids.iter().any(|present| *present == id.as_str()));
+            .retain(|id, _| present_ids.contains(&id.as_str()));
 
         let mut fans = Vec::with_capacity(sample.fans.len());
 

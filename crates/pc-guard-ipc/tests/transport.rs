@@ -1,7 +1,5 @@
 use pc_guard_core::protocol::IpcRequest;
-use pc_guard_ipc::{
-    read_ndjson, read_raw_line_with_limit, IpcError, MAX_FRAME_BYTES,
-};
+use pc_guard_ipc::{read_ndjson, read_raw_line_with_limit, IpcError, MAX_FRAME_BYTES};
 
 #[tokio::test]
 async fn rejects_frame_above_limit_without_newline_and_with_late_newline() {

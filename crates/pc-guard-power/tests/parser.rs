@@ -108,7 +108,10 @@ fn ignores_non_power_event_ids_even_when_they_look_like_crashes() {
 fn rejects_garbage_that_is_not_xml() {
     let error = parse_power_events("isto não é xml").unwrap_err();
 
-    assert!(matches!(error, ParseError::InvalidXml(_)), "erro: {error:?}");
+    assert!(
+        matches!(error, ParseError::InvalidXml(_)),
+        "erro: {error:?}"
+    );
 }
 
 #[test]

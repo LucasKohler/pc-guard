@@ -30,14 +30,20 @@ pub struct SessionRuntime {
     mute_vk: u16,
 }
 
-impl SessionRuntime {
-    pub fn new() -> Self {
+impl Default for SessionRuntime {
+    fn default() -> Self {
         Self {
             discord_paused: false,
             discord_holding: false,
             discord_apps: Vec::new(),
             mute_vk: 0x7E,
         }
+    }
+}
+
+impl SessionRuntime {
+    pub fn new() -> Self {
+        Self::default()
     }
 }
 
@@ -308,19 +314,16 @@ fn tick_discord(config: &AppConfig, runtime: &mut SessionRuntime, _refresh: bool
         runtime.discord_apps.clear();
         return;
     }
-    match pc_guard_modes::windows::mic_apps_in_use(&config.discord_mute) {
-        Ok(apps) => {
-            runtime.discord_apps = apps;
-            if !runtime.discord_apps.is_empty() {
-                if !runtime.discord_holding {
-                    let _ = send_key(runtime.mute_vk, true);
-                    runtime.discord_holding = true;
-                }
-            } else {
-                release_mute(runtime);
+    if let Ok(apps) = pc_guard_modes::windows::mic_apps_in_use(&config.discord_mute) {
+        runtime.discord_apps = apps;
+        if !runtime.discord_apps.is_empty() {
+            if !runtime.discord_holding {
+                let _ = send_key(runtime.mute_vk, true);
+                runtime.discord_holding = true;
             }
+        } else {
+            release_mute(runtime);
         }
-        Err(_) => {}
     }
 }
 

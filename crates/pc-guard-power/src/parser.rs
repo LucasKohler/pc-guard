@@ -46,10 +46,7 @@ pub fn parse_events(xml: &str, event_ids: &[u32]) -> Result<Vec<PowerEvent>, Par
 }
 
 /// Extrai os eventos válidos e devolve os erros de cada registro corrompido, sem abortar os demais.
-pub fn parse_events_tolerant(
-    xml: &str,
-    event_ids: &[u32],
-) -> (Vec<PowerEvent>, Vec<ParseError>) {
+pub fn parse_events_tolerant(xml: &str, event_ids: &[u32]) -> (Vec<PowerEvent>, Vec<ParseError>) {
     let roots = match parse_document(xml) {
         Ok(roots) => roots,
         Err(error) => return (Vec::new(), vec![error]),
@@ -112,12 +109,14 @@ fn extract_event(event: &Element, event_ids: &[u32]) -> Result<Option<PowerEvent
     let time_created = system
         .child("TimeCreated")
         .ok_or_else(|| ParseError::InvalidTimestamp(event_id, "TimeCreated ausente".to_string()))?;
-    let system_time = time_created.attr("SystemTime").ok_or_else(|| {
-        ParseError::InvalidTimestamp(event_id, "SystemTime ausente".to_string())
-    })?;
+    let system_time = time_created
+        .attr("SystemTime")
+        .ok_or_else(|| ParseError::InvalidTimestamp(event_id, "SystemTime ausente".to_string()))?;
     let timestamp = DateTime::parse_from_rfc3339(system_time)
         .map(|parsed| parsed.with_timezone(&Utc))
-        .map_err(|error| ParseError::InvalidTimestamp(event_id, format!("{system_time}: {error}")))?;
+        .map_err(|error| {
+            ParseError::InvalidTimestamp(event_id, format!("{system_time}: {error}"))
+        })?;
 
     let message = rendered_message(event).unwrap_or_else(|| compose_event_data_message(event));
 
@@ -130,11 +129,7 @@ fn extract_event(event: &Element, event_ids: &[u32]) -> Result<Option<PowerEvent
 }
 
 fn rendered_message(event: &Element) -> Option<String> {
-    let message = event
-        .child("RenderingInfo")?
-        .child("Message")?
-        .text
-        .trim();
+    let message = event.child("RenderingInfo")?.child("Message")?.text.trim();
     if message.is_empty() {
         None
     } else {
@@ -239,24 +234,24 @@ fn parse_document(input: &str) -> Result<Vec<Element>, ParseError> {
         }
 
         let rest = parser.rest();
-        if rest.starts_with("<!--") {
-            let end = rest[4..]
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let end = after
                 .find("-->")
                 .ok_or_else(|| invalid("comentário XML sem fechamento"))?;
             parser.pos += 4 + end + 3;
-        } else if rest.starts_with("<![CDATA[") {
-            let end = rest[9..]
+        } else if let Some(after) = rest.strip_prefix("<![CDATA[") {
+            let end = after
                 .find("]]>")
                 .ok_or_else(|| invalid("CDATA sem fechamento"))?;
-            let content = &rest[9..9 + end];
+            let content = &after[..end];
             if let Some(parent) = stack.last_mut() {
                 parent.text.push_str(content);
             } else if !content.trim().is_empty() {
                 return Err(invalid("CDATA fora de qualquer elemento"));
             }
             parser.pos += 9 + end + 3;
-        } else if rest.starts_with("<?") {
-            let end = rest[2..]
+        } else if let Some(after) = rest.strip_prefix("<?") {
+            let end = after
                 .find("?>")
                 .ok_or_else(|| invalid("declaração XML sem fechamento"))?;
             parser.pos += 2 + end + 2;
@@ -440,10 +435,9 @@ fn decode_entity(entity: &str) -> Option<char> {
                 .or_else(|| entity.strip_prefix("#X"))
             {
                 u32::from_str_radix(hex, 16).ok()?
-            } else if let Some(decimal) = entity.strip_prefix('#') {
-                decimal.parse::<u32>().ok()?
             } else {
-                return None;
+                let decimal = entity.strip_prefix('#')?;
+                decimal.parse::<u32>().ok()?
             };
             char::from_u32(code)
         }

@@ -14,8 +14,18 @@ permissions:
   pull-requests: read
   checks: read
 jobs:
-  validar:
+  formato:
     # Rascunho não gasta minutos: a sessão marca o PR como pronto quando o validador local passa.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Formato
+        run: |
+          rustup component add rustfmt
+          cargo fmt --all -- --check
+  # Clippy e testes precisam de Named Pipe, serviço Windows e APIs Win32.
+  windows:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-latest
     steps:
@@ -58,4 +68,17 @@ jobs:
       - name: Validador completo
         if: steps.escopo.outputs.codigo == 'true' && hashFiles('Cargo.toml') != ''
         run: |
+          rustup component add clippy
+          cargo clippy --workspace --all-targets -- -D warnings
           cargo test
+  # Resultado único do CI: é esta checagem que precisa estar verde para o merge.
+  validar:
+    needs: [formato, windows]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Nada pode ter falhado
+        run: |
+          echo "formato=${{ needs.formato.result }} windows=${{ needs.windows.result }}"
+          [ "${{ needs.formato.result }}" = success ]
+          [ "${{ needs.windows.result }}" = success ]

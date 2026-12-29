@@ -90,11 +90,9 @@ impl TestTelegramServer {
                         if thread_shutdown.load(Ordering::SeqCst) {
                             break;
                         }
-                        let accepted = tokio::time::timeout(
-                            Duration::from_millis(50),
-                            listener.accept(),
-                        )
-                        .await;
+                        let accepted =
+                            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                                .await;
                         let Ok(Ok((mut stream, _peer))) = accepted else {
                             continue;
                         };

@@ -49,9 +49,8 @@ async fn named_pipe_roundtrip_and_malformed_keep_server_alive() {
         std::future::ready(IpcResponse::success(&request, payload))
     });
 
-    let server = tokio::spawn(async move {
-        serve_pipe_listener(listener, Arc::new(handler)).await
-    });
+    let server =
+        tokio::spawn(async move { serve_pipe_listener(listener, Arc::new(handler)).await });
 
     let conn = tokio::time::timeout(Duration::from_secs(5), connect_named_pipe(&pipe_name))
         .await
@@ -126,9 +125,18 @@ fn pipe_security_descriptor_is_restricted_to_system_admins_and_user() {
     );
     assert!(sddl.contains(";;;SY)"), "sem SYSTEM: {sddl}");
     assert!(sddl.contains(";;;BA)"), "sem Administrators: {sddl}");
-    assert!(!sddl.contains(";;;WD)"), "não deve liberar Everyone: {sddl}");
-    assert!(!sddl.contains(";;;AU)"), "não deve liberar Authenticated Users: {sddl}");
-    assert!(!sddl.contains(";;;AN)"), "não deve liberar Anonymous: {sddl}");
+    assert!(
+        !sddl.contains(";;;WD)"),
+        "não deve liberar Everyone: {sddl}"
+    );
+    assert!(
+        !sddl.contains(";;;AU)"),
+        "não deve liberar Authenticated Users: {sddl}"
+    );
+    assert!(
+        !sddl.contains(";;;AN)"),
+        "não deve liberar Anonymous: {sddl}"
+    );
     assert!(
         sddl.contains(";;;S-1-"),
         "deve conter SID do usuário atual: {sddl}"
@@ -154,8 +162,14 @@ fn pipe_sddl_with_explicit_user_sid_while_service_is_system_does_not_duplicate_s
         1,
         "SID do usuário ausente ou duplicado: {sddl}"
     );
-    assert!(!sddl.contains(";;;WD)"), "não deve incluir Everyone: {sddl}");
-    assert!(!sddl.contains(";;;AN)"), "não deve incluir Anonymous: {sddl}");
+    assert!(
+        !sddl.contains(";;;WD)"),
+        "não deve incluir Everyone: {sddl}"
+    );
+    assert!(
+        !sddl.contains(";;;AN)"),
+        "não deve incluir Anonymous: {sddl}"
+    );
 
     let current_sid = current_user_sid_from_sddl();
     let direct = pipe_sddl(Some(&current_sid)).expect("pipe_sddl com usuário explícito");
@@ -196,7 +210,10 @@ fn pipe_sddl_deduplicates_system_current_sid_and_rejects_invalid_or_public_sids(
     let valid_user = "S-1-5-21-1111111111-2222222222-3333333333-1001";
     let current_individual = pipe_sddl_for_sids(valid_user, None)
         .expect("current_sid individual deve ser aceito quando allowed_user_sid é None");
-    assert!(current_individual.contains(&format!(";;;{valid_user})")), "{current_individual}");
+    assert!(
+        current_individual.contains(&format!(";;;{valid_user})")),
+        "{current_individual}"
+    );
     assert_eq!(current_individual.matches(";;;SY)").count(), 1);
 
     assert!(
@@ -224,7 +241,10 @@ fn pipe_sddl_rejects_domain_users_group_sid_in_both_layers() {
     let builtin_admin = "S-1-5-21-1000-2000-3000-500";
     let admin_sddl = pipe_sddl_for_sids(builtin_admin, None)
         .expect("Administrador interno (RID 500) deve ser aceito como current_sid");
-    assert!(admin_sddl.contains(&format!(";;;{builtin_admin})")), "{admin_sddl}");
+    assert!(
+        admin_sddl.contains(&format!(";;;{builtin_admin})")),
+        "{admin_sddl}"
+    );
 
     let domain_users = "S-1-5-21-1000-2000-3000-513";
 

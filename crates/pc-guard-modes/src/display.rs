@@ -19,9 +19,7 @@ pub fn is_parsec_resolution(sample: &DisplaySample, parsec: &DisplayModeConfig) 
 }
 
 pub fn refresh_compatible(requested: u32, actual: u32) -> bool {
-    requested == actual
-        || (requested == 60 && actual == 59)
-        || (requested == 59 && actual == 60)
+    requested == actual || (requested == 60 && actual == 59) || (requested == 59 && actual == 60)
 }
 
 pub fn restore_mode(

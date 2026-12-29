@@ -164,8 +164,10 @@ fn record_equal_to_last_processed_is_skipped_until_acknowledge_advances() {
 
 #[test]
 fn acknowledge_never_regresses_cursor() {
-    let reader =
-        PowerEventReader::from_last_processed(Box::new(FakeEventLog::responding_with(vec![])), 182400);
+    let reader = PowerEventReader::from_last_processed(
+        Box::new(FakeEventLog::responding_with(vec![])),
+        182400,
+    );
 
     reader.acknowledge(182345);
     assert_eq!(reader.last_processed(), 182400);
@@ -280,7 +282,9 @@ fn error_from_event_log_propagates_without_advancing_last_processed() {
 #[test]
 fn reader_is_usable_as_dyn_power_event_source() {
     let source: Box<dyn PowerEventSource> = Box::new(PowerEventReader::new(Box::new(
-        FakeEventLog::responding_with(vec![docs(&[include_str!("fixtures/mixed_power_stream.xml")])]),
+        FakeEventLog::responding_with(vec![docs(&[include_str!(
+            "fixtures/mixed_power_stream.xml"
+        )])]),
     )));
 
     let events = source.poll_power_events().unwrap();

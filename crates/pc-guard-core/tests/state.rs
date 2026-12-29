@@ -39,7 +39,11 @@ fn save_and_load_roundtrip_state_json() {
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(entries, vec!["state.json".to_string()], "não deve sobrar temporário");
+    assert_eq!(
+        entries,
+        vec!["state.json".to_string()],
+        "não deve sobrar temporário"
+    );
 }
 
 #[test]

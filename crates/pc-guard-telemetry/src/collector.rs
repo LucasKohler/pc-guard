@@ -94,10 +94,9 @@ impl TelemetryCollector {
         nvml: Arc<dyn NvmlSource>,
     ) -> Result<Self, TelemetryError> {
         let lhm: Arc<dyn LhmSource> = match &config.lhm.transport {
-            LhmTransport::Http { endpoint, timeout } => Arc::new(LhmHttpClient::with_timeout(
-                endpoint.clone(),
-                *timeout,
-            )?),
+            LhmTransport::Http { endpoint, timeout } => {
+                Arc::new(LhmHttpClient::with_timeout(endpoint.clone(), *timeout)?)
+            }
             LhmTransport::Wmi { namespace, class } => {
                 Arc::new(WmiLhmClient::new(namespace.clone(), class.clone()))
             }
@@ -105,10 +104,7 @@ impl TelemetryCollector {
         Ok(Self { lhm, nvml })
     }
 
-    pub fn with_sources(
-        lhm: Arc<dyn LhmSource>,
-        nvml: Arc<dyn NvmlSource>,
-    ) -> Self {
+    pub fn with_sources(lhm: Arc<dyn LhmSource>, nvml: Arc<dyn NvmlSource>) -> Self {
         Self { lhm, nvml }
     }
 

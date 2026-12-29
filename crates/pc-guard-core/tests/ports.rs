@@ -40,11 +40,7 @@ impl ProfileBackend for Dummy {
         Ok(vec!["trabalho".to_string()])
     }
 
-    fn apply(
-        &self,
-        profile: &ProfileConfig,
-        dry_run: bool,
-    ) -> anyhow::Result<ProfileApplyReport> {
+    fn apply(&self, profile: &ProfileConfig, dry_run: bool) -> anyhow::Result<ProfileApplyReport> {
         Ok(ProfileApplyReport {
             dry_run,
             actions: vec![format!(

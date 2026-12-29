@@ -16,14 +16,8 @@ pub const DEFAULT_WMI_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LhmTransport {
-    Http {
-        endpoint: String,
-        timeout: Duration,
-    },
-    Wmi {
-        namespace: String,
-        class: String,
-    },
+    Http { endpoint: String, timeout: Duration },
+    Wmi { namespace: String, class: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]

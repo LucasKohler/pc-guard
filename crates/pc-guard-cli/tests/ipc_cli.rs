@@ -135,16 +135,18 @@ async fn profile_apply_dry_run_sends_name_and_flag_and_prints_result() {
 #[tokio::test]
 async fn profile_apply_without_flag_sends_dry_run_false_by_default() {
     // Mock: daemon fora do escopo; Named Pipe real com resposta controlada.
-    let (out, requests) = run_cli_with_mock(&["profile", "apply", "trabalho"], |request| {
-        match &request.command {
-            IpcCommand::ApplyProfile { name, dry_run, .. } => IpcResponse::success(
-                request,
-                Some(json!({"profile": name, "dry_run": dry_run})),
-            ),
-            other => IpcResponse::error(request, format!("comando inesperado: {other:?}")),
-        }
-    })
-    .await;
+    let (out, requests) =
+        run_cli_with_mock(
+            &["profile", "apply", "trabalho"],
+            |request| match &request.command {
+                IpcCommand::ApplyProfile { name, dry_run, .. } => IpcResponse::success(
+                    request,
+                    Some(json!({"profile": name, "dry_run": dry_run})),
+                ),
+                other => IpcResponse::error(request, format!("comando inesperado: {other:?}")),
+            },
+        )
+        .await;
 
     assert!(
         out.status.success(),
@@ -164,15 +166,14 @@ async fn profile_apply_without_flag_sends_dry_run_false_by_default() {
 #[tokio::test]
 async fn profile_list_and_revert_send_expected_commands() {
     // Mock: daemon fora do escopo; Named Pipe real com resposta controlada.
-    let (list_out, list_requests) = run_cli_with_mock(&["profile", "list"], |request| {
-        match &request.command {
+    let (list_out, list_requests) =
+        run_cli_with_mock(&["profile", "list"], |request| match &request.command {
             IpcCommand::ListProfiles => {
                 IpcResponse::success(request, Some(json!({"profiles": ["trabalho", "jogo"]})))
             }
             other => IpcResponse::error(request, format!("comando inesperado: {other:?}")),
-        }
-    })
-    .await;
+        })
+        .await;
     assert!(
         list_out.status.success(),
         "stderr: {}",
@@ -185,15 +186,14 @@ async fn profile_list_and_revert_send_expected_commands() {
     );
     assert_eq!(list_requests[0].command, IpcCommand::ListProfiles);
 
-    let (revert_out, revert_requests) = run_cli_with_mock(&["profile", "revert"], |request| {
-        match &request.command {
+    let (revert_out, revert_requests) =
+        run_cli_with_mock(&["profile", "revert"], |request| match &request.command {
             IpcCommand::RevertProfile => {
                 IpcResponse::success(request, Some(json!({"reverted": true})))
             }
             other => IpcResponse::error(request, format!("comando inesperado: {other:?}")),
-        }
-    })
-    .await;
+        })
+        .await;
     assert!(
         revert_out.status.success(),
         "stderr: {}",
@@ -207,15 +207,14 @@ async fn profile_list_and_revert_send_expected_commands() {
 #[tokio::test]
 async fn config_reload_and_test_alert_send_expected_commands() {
     // Mock: daemon fora do escopo; Named Pipe real com resposta controlada.
-    let (reload_out, reload_requests) = run_cli_with_mock(&["config", "reload"], |request| {
-        match &request.command {
+    let (reload_out, reload_requests) =
+        run_cli_with_mock(&["config", "reload"], |request| match &request.command {
             IpcCommand::ReloadConfig => {
                 IpcResponse::success(request, Some(json!({"reloaded": true})))
             }
             other => IpcResponse::error(request, format!("comando inesperado: {other:?}")),
-        }
-    })
-    .await;
+        })
+        .await;
     assert!(
         reload_out.status.success(),
         "stderr: {}",
@@ -226,10 +225,9 @@ async fn config_reload_and_test_alert_send_expected_commands() {
     let (alert_out, alert_requests) = run_cli_with_mock(
         &["test-alert", "--message", "teste manual"],
         |request| match &request.command {
-            IpcCommand::SendTestAlert { message } => IpcResponse::success(
-                request,
-                Some(json!({"sent": true, "message": message})),
-            ),
+            IpcCommand::SendTestAlert { message } => {
+                IpcResponse::success(request, Some(json!({"sent": true, "message": message})))
+            }
             other => IpcResponse::error(request, format!("comando inesperado: {other:?}")),
         },
     )

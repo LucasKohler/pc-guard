@@ -504,6 +504,8 @@ fn revert_updates_memory_when_state_save_fails() {
     let result = fx.manager.revert_profile();
 
     let mut perms = std::fs::metadata(&state_path).unwrap().permissions();
+    // Restaura escrita no state para o TempDir conseguir limpar o diretório.
+    #[allow(clippy::permissions_set_readonly_false)]
     perms.set_readonly(false);
     std::fs::set_permissions(&state_path, perms).unwrap();
 

@@ -68,11 +68,7 @@ impl SessionBroker {
     pub fn complete(&self, job_id: &str, ok: bool, payload: Option<Value>, error: Option<String>) {
         let mut inner = self.lock();
         inner.last_hello = Some(Instant::now());
-        if inner
-            .inflight
-            .as_ref()
-            .is_some_and(|job| job.id == job_id)
-        {
+        if inner.inflight.as_ref().is_some_and(|job| job.id == job_id) {
             inner.inflight = None;
         }
         let result = if ok {
