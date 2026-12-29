@@ -158,11 +158,44 @@ fn starter_profiles_use_displays_with_device_and_launch_apps() {
     assert!(jogo.power_plan.is_none());
     assert!(jogo.displays.is_empty());
 
-    let parsec = cfg.profiles.get("parsec").unwrap();
-    assert!(parsec.displays.is_empty());
+    assert!(
+        !cfg.profiles.contains_key("parsec"),
+        "parsec não é perfil; o overlay fica em [parsec]"
+    );
     assert_eq!(cfg.parsec.mode.width, 1920);
     assert_eq!(cfg.parsec.mode.height, 1080);
     assert_eq!(cfg.parsec.mode.refresh_hz, 60);
+}
+
+#[test]
+fn legacy_profiles_parsec_is_ignored_instead_of_failing_validation() {
+    let mut cfg = AppConfig::default_starter();
+    let mut toml = cfg.to_toml_string().expect("serializar starter");
+    toml.push_str(
+        r#"
+[profiles.parsec]
+description = "legado"
+"#,
+    );
+    let parsed =
+        AppConfig::from_toml_str(&toml).expect("config com [profiles.parsec] deve carregar");
+    assert!(!parsed.profiles.contains_key("parsec"));
+    assert!(parsed.profiles.contains_key("trabalho"));
+    assert!(parsed.profiles.contains_key("jogo"));
+    cfg.profiles.insert(
+        "parsec".to_string(),
+        pc_guard_core::config::ProfileConfig {
+            description: "ainda em memória".to_string(),
+            power_plan: None,
+            displays: vec![],
+            launch_apps: vec![],
+            close_apps: vec![],
+        },
+    );
+    assert!(
+        cfg.validate().is_ok(),
+        "validate não deve falhar só porque o mapa ainda tem parsec"
+    );
 }
 
 #[test]
@@ -175,24 +208,24 @@ fn rejects_blank_power_plan_and_empty_display_device() {
     );
 
     let mut cfg = AppConfig::default_starter();
-    cfg.profiles.get_mut("trabalho").unwrap().displays.push(
-        pc_guard_core::config::DisplayTarget {
+    cfg.profiles
+        .get_mut("trabalho")
+        .unwrap()
+        .displays
+        .push(pc_guard_core::config::DisplayTarget {
             name: "Principal".into(),
             device: "  ".into(),
             width: 1920,
             height: 1080,
             refresh_hz: 60,
-        },
-    );
+        });
     assert!(
         matches!(cfg.validate(), Err(ConfigError::InvalidValue(_))),
         "display.device vazio deve ser rejeitado"
     );
 
-    let toml = toml_with_refresh("2").replace(
-        "device = \"\\\\\\\\.\\\\DISPLAY1\"",
-        "device = \"\"",
-    );
+    let toml =
+        toml_with_refresh("2").replace("device = \"\\\\\\\\.\\\\DISPLAY1\"", "device = \"\"");
     let err = AppConfig::from_toml_str(&toml).expect_err("device vazio no TOML deve falhar");
     assert!(
         matches!(err, ConfigError::InvalidValue(_)),
@@ -226,8 +259,5 @@ fn rejects_invalid_refresh_hz_values_in_toml() {
 fn rejects_malformed_toml() {
     let err = AppConfig::from_toml_str("[general\nlog_level = 'info'")
         .expect_err("TOML malformado deve falhar");
-    assert!(
-        matches!(err, ConfigError::InvalidToml(_)),
-        "erro: {err:?}"
-    );
+    assert!(matches!(err, ConfigError::InvalidToml(_)), "erro: {err:?}");
 }

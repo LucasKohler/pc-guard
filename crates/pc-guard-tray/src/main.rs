@@ -8,9 +8,13 @@ use std::time::{Duration, Instant};
 
 use pc_guard_core::AppConfig;
 use pc_guard_tray::menu::NativeTrayMenu;
-use pc_guard_tray::state::{Health, MenuAction, TrayController, TrayView};
+use pc_guard_tray::notify::show_balloon;
+use pc_guard_tray::state::{
+    switch_failure_message, switch_start_message, switch_success_message, ActionOutcome, Health,
+    MenuAction, TrayController, TrayView,
+};
 use pc_guard_tray::transport::{IpcTransport, PipeTransport};
-use pc_guard_tray::worker::run_session_worker;
+use pc_guard_tray::worker::{run_session_worker, SessionNotify};
 use tray_icon::menu::MenuEvent;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -24,6 +28,11 @@ enum WorkerRequest {
 
 enum WorkerEvent {
     View(Box<TrayView>),
+    Notify {
+        title: String,
+        body: String,
+        error: bool,
+    },
 }
 
 fn main() {
@@ -47,10 +56,12 @@ fn main() {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let worker_stop = Arc::clone(&stop_flag);
     let (event_tx, event_rx) = mpsc::channel::<WorkerEvent>();
+    let (notify_tx, notify_rx) = mpsc::channel::<SessionNotify>();
     let (request_tx, request_rx) = mpsc::channel::<WorkerRequest>();
     let session_pipe = pipe_name.clone();
     let session_stop = Arc::clone(&stop_flag);
-    let session_worker = thread::spawn(move || run_session_worker(session_pipe, session_stop));
+    let session_worker =
+        thread::spawn(move || run_session_worker(session_pipe, session_stop, notify_tx));
     let worker = thread::spawn(move || run_worker(request_rx, event_tx, pipe_name, worker_stop));
 
     let menu_channel = MenuEvent::receiver();
@@ -68,12 +79,22 @@ fn main() {
             windows::Win32::UI::WindowsAndMessaging::DispatchMessageW(&message);
 
             while let Ok(event) = event_rx.try_recv() {
-                let WorkerEvent::View(view) = event;
-                if *view != rendered_view || force_menu_sync {
-                    render_view(&tray_icon, &mut native_menu, &view, &mut rendered_health);
-                    rendered_view = *view;
-                    force_menu_sync = false;
+                match event {
+                    WorkerEvent::View(view) => {
+                        if *view != rendered_view || force_menu_sync {
+                            render_view(&tray_icon, &mut native_menu, &view, &mut rendered_health);
+                            rendered_view = *view;
+                            force_menu_sync = false;
+                        }
+                    }
+                    WorkerEvent::Notify { title, body, error } => {
+                        show_balloon(&title, &body, error);
+                    }
                 }
+            }
+
+            while let Ok(notify) = notify_rx.try_recv() {
+                show_balloon(&notify.title, &notify.body, notify.error);
             }
 
             while let Ok(menu_event) = menu_channel.try_recv() {
@@ -159,11 +180,18 @@ fn run_worker(
                         | MenuAction::RecordDiscordMuteKey
                 );
                 if sends_ipc {
-                    let action = confirm_game_mode_if_needed(&mut controller, &mut transport, action);
+                    let action = confirm_game_mode_if_needed(
+                        &mut controller,
+                        &mut transport,
+                        action,
+                        &events,
+                    );
                     let Some(action) = action else {
                         continue;
                     };
-                    let _ = controller.handle_action(&mut transport, action);
+                    notify_switch_start(&events, &action);
+                    let outcome = controller.handle_action(&mut transport, action.clone());
+                    notify_switch_result(&events, &action, &outcome);
                     if stop_flag.load(Ordering::SeqCst) {
                         break;
                     }
@@ -190,10 +218,75 @@ fn run_worker(
     }
 }
 
+fn notify_switch_start(events: &Sender<WorkerEvent>, action: &MenuAction) {
+    if let MenuAction::SelectProfile(name) = action {
+        publish_notify(events, "pc-guard", &switch_start_message(name), false);
+    } else if matches!(action, MenuAction::RevertProfile) {
+        publish_notify(events, "pc-guard", "Revertendo perfil anterior...", false);
+    }
+}
+
+fn notify_switch_result(
+    events: &Sender<WorkerEvent>,
+    action: &MenuAction,
+    outcome: &ActionOutcome,
+) {
+    match (action, outcome) {
+        (MenuAction::SelectProfile(name), ActionOutcome::CommandSent(_)) => {
+            publish_notify(events, "pc-guard", &switch_success_message(name), false);
+        }
+        (MenuAction::SelectProfile(name), ActionOutcome::CommandRejected(error)) => {
+            publish_notify(
+                events,
+                "pc-guard",
+                &switch_failure_message(name, error),
+                true,
+            );
+        }
+        (MenuAction::SelectProfile(name), ActionOutcome::Offline) => {
+            publish_notify(
+                events,
+                "pc-guard",
+                &switch_failure_message(name, "serviço indisponível"),
+                true,
+            );
+        }
+        (MenuAction::RevertProfile, ActionOutcome::CommandSent(_)) => {
+            publish_notify(events, "pc-guard", "Perfil anterior restaurado", false);
+        }
+        (MenuAction::RevertProfile, ActionOutcome::CommandRejected(error)) => {
+            publish_notify(
+                events,
+                "pc-guard",
+                &format!("Falha ao reverter perfil: {error}"),
+                true,
+            );
+        }
+        (MenuAction::RevertProfile, ActionOutcome::Offline) => {
+            publish_notify(
+                events,
+                "pc-guard",
+                "Falha ao reverter perfil: serviço indisponível",
+                true,
+            );
+        }
+        _ => {}
+    }
+}
+
+fn publish_notify(events: &Sender<WorkerEvent>, title: &str, body: &str, error: bool) {
+    let _ = events.send(WorkerEvent::Notify {
+        title: title.to_string(),
+        body: body.to_string(),
+        error,
+    });
+}
+
 fn confirm_game_mode_if_needed(
     controller: &mut TrayController,
     transport: &mut PipeTransport,
     action: MenuAction,
+    events: &Sender<WorkerEvent>,
 ) -> Option<MenuAction> {
     let MenuAction::SelectProfile(name) = &action else {
         return Some(action);
@@ -219,6 +312,7 @@ fn confirm_game_mode_if_needed(
     if !ask_force_game_mode(&warnings) {
         return None;
     }
+    publish_notify(events, "pc-guard", &switch_start_message("jogo"), false);
     let apply = pc_guard_core::protocol::IpcRequest::new(
         "tray-force-jogo",
         pc_guard_core::protocol::IpcCommand::ApplyProfile {
@@ -227,7 +321,30 @@ fn confirm_game_mode_if_needed(
             force: true,
         },
     );
-    let _ = transport.send(apply);
+    match transport.send(apply) {
+        Ok(response) if response.ok => {
+            publish_notify(events, "pc-guard", &switch_success_message("jogo"), false);
+        }
+        Ok(response) => {
+            let error = response
+                .error
+                .unwrap_or_else(|| "comando rejeitado pelo serviço".to_string());
+            publish_notify(
+                events,
+                "pc-guard",
+                &switch_failure_message("jogo", &error),
+                true,
+            );
+        }
+        Err(err) => {
+            publish_notify(
+                events,
+                "pc-guard",
+                &switch_failure_message("jogo", &err.to_string()),
+                true,
+            );
+        }
+    }
     let _ = controller.poll(transport);
     None
 }
@@ -235,15 +352,16 @@ fn confirm_game_mode_if_needed(
 #[cfg(windows)]
 fn ask_force_game_mode(warnings: &[String]) -> bool {
     use windows::core::PCWSTR;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
     let text = format!(
         "Atenção:\n- {}\n\nEntrar no modo jogo mesmo assim? Esse trabalho será interrompido.",
         warnings.join("\n- ")
     );
     let wide_text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let wide_title: Vec<u16> = "Modo jogo".encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_title: Vec<u16> = "Modo jogo"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     unsafe {
         MessageBoxW(
             None,

@@ -9,15 +9,12 @@ pub mod session;
 #[cfg(windows)]
 pub mod windows;
 
-pub use display::{
-    is_parsec_resolution, refresh_compatible, restore_mode, DisplaySample,
-};
+pub use display::{is_parsec_resolution, refresh_compatible, restore_mode, DisplaySample};
 pub use engine::{ModeEngine, ModeHost, ModeOutcome, ProcessInfo};
-pub use matcher::{
-    descendants, glob_match, matching_pids, preserved_pids, ProcessSnapshot,
-};
+pub use matcher::{descendants, glob_match, matching_pids, preserved_pids, ProcessSnapshot};
 pub use mic::{evaluate_mic_usage, MicAppMatch, MicKeyState};
 pub use parsec::{
-    parse_parsec_line, ParsecLogCursor, ParsecLogEvent, ParsecWatchState, ParsecWatchTick,
+    guests_from_log_files, guests_from_log_texts, parse_parsec_line, rotated_parsec_log_path,
+    ParsecLogCursor, ParsecLogEvent, ParsecWatchState, ParsecWatchTick,
 };
 pub use session::{SessionJob, SessionJobKind, SessionJobResult};

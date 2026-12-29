@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,49 @@ impl ParsecLogCursor {
         }
         events
     }
+}
+
+/// `log.txt` rotacionado pelo Parsec vira `log.txt.1`.
+pub fn rotated_parsec_log_path(log_path: &Path) -> PathBuf {
+    let mut rotated = log_path.as_os_str().to_os_string();
+    rotated.push(".1");
+    PathBuf::from(rotated)
+}
+
+/// Reconstrói o conjunto atual de convidados a partir de `log.txt.1` e `log.txt`.
+///
+/// A linha de conexão pode ter ido para o arquivo rotacionado antes do worker
+/// subir; ler só `log.txt` perderia o convidado ainda ativo.
+pub fn guests_from_log_files(log_path: &Path) -> Vec<String> {
+    let rotated = rotated_parsec_log_path(log_path);
+    let mut texts = Vec::new();
+    if let Ok(text) = fs::read_to_string(&rotated) {
+        texts.push(text);
+    }
+    if let Ok(text) = fs::read_to_string(log_path) {
+        texts.push(text);
+    }
+    guests_from_log_texts(texts.iter().map(String::as_str))
+}
+
+pub fn guests_from_log_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut guests = HashSet::new();
+    for text in texts {
+        for line in text.lines() {
+            match parse_parsec_line(line) {
+                Some(ParsecLogEvent::Connected { guest }) => {
+                    guests.insert(guest);
+                }
+                Some(ParsecLogEvent::Disconnected { guest }) => {
+                    guests.remove(&guest);
+                }
+                None => {}
+            }
+        }
+    }
+    let mut list: Vec<String> = guests.into_iter().collect();
+    list.sort();
+    list
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -429,19 +429,17 @@ impl DisplayBackend for MockDisplay {
     }
 
     fn current_modes(&self) -> anyhow::Result<Vec<DisplayMode>> {
-        let mut modes: Vec<DisplayMode> = self
-            .current
-            .lock()
-            .unwrap()
-            .values()
-            .cloned()
-            .collect();
+        let mut modes: Vec<DisplayMode> = self.current.lock().unwrap().values().cloned().collect();
         modes.sort_by(|a, b| a.device.cmp(&b.device));
         Ok(modes)
     }
 
     fn apply_mode(&self, mode: &DisplayMode) -> anyhow::Result<()> {
-        let available = self.supported.get(&mode.device).cloned().unwrap_or_default();
+        let available = self
+            .supported
+            .get(&mode.device)
+            .cloned()
+            .unwrap_or_default();
         if !available.iter().any(|candidate| {
             candidate.width == mode.width
                 && candidate.height == mode.height
@@ -490,10 +488,7 @@ impl ProcessBackend for MockProcess {
     }
 
     fn launch_app(&self, app: &AppLaunch) -> anyhow::Result<()> {
-        self.launched
-            .lock()
-            .unwrap()
-            .push(app.executable.clone());
+        self.launched.lock().unwrap().push(app.executable.clone());
         Ok(())
     }
 }
@@ -630,25 +625,15 @@ async fn connect_pipe(pipe: &str) -> IpcClient<NamedPipeClient> {
 
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-async fn send_command(
-    client: &mut IpcClient<NamedPipeClient>,
-    command: IpcCommand,
-) -> IpcResponse {
-    let id = format!(
-        "test-{}",
-        REQUEST_COUNTER.fetch_add(1, Ordering::SeqCst)
-    );
+async fn send_command(client: &mut IpcClient<NamedPipeClient>, command: IpcCommand) -> IpcResponse {
+    let id = format!("test-{}", REQUEST_COUNTER.fetch_add(1, Ordering::SeqCst));
     client
         .request(IpcRequest::new(id, command))
         .await
         .expect("requisição IPC deve obter resposta")
 }
 
-async fn wait_for_alerts(
-    sink: &RecordingAlerts,
-    expected: usize,
-    timeout: Duration,
-) -> Vec<Alert> {
+async fn wait_for_alerts(sink: &RecordingAlerts, expected: usize, timeout: Duration) -> Vec<Alert> {
     let deadline = Instant::now() + timeout;
     loop {
         let current = sink.snapshot();
@@ -728,11 +713,8 @@ async fn daemon_starts_serves_and_shuts_down_cleanly() {
 
     running.stop().await.expect("shutdown deve ser limpo");
 
-    let after_shutdown = tokio::time::timeout(
-        Duration::from_secs(2),
-        connect_named_pipe(&pipe),
-    )
-    .await;
+    let after_shutdown =
+        tokio::time::timeout(Duration::from_secs(2), connect_named_pipe(&pipe)).await;
     match after_shutdown {
         Ok(Err(_)) => {}
         Ok(Ok(_)) => panic!("Named Pipe ainda aceitou conexão após o shutdown"),
@@ -758,7 +740,11 @@ async fn power_events_41_and_6008_trigger_alerts_and_persist_cursor() {
 
     let running = RunningDaemon::start(&cfg, deps).await;
     let received = wait_for_alerts(&alerts, 2, Duration::from_secs(5)).await;
-    assert_eq!(received.len(), 2, "cada evento deve gerar um alerta: {received:?}");
+    assert_eq!(
+        received.len(),
+        2,
+        "cada evento deve gerar um alerta: {received:?}"
+    );
 
     let combined: String = received
         .iter()
@@ -852,9 +838,7 @@ async fn thermal_cycle_alerts_with_hysteresis() {
     let warn = &final_alerts[0];
     let warn_text = format!("{} {}", warn.title, warn.message);
     assert!(
-        warn_text.contains("CPU")
-            && warn_text.contains("alta")
-            && warn_text.contains("85"),
+        warn_text.contains("CPU") && warn_text.contains("alta") && warn_text.contains("85"),
         "primeiro alerta deve ser aviso de CPU a 85°C: {warn_text}"
     );
     let recovered = &final_alerts[1];
@@ -904,7 +888,11 @@ async fn ipc_get_status_reports_health_and_temperatures() {
         "uptime_secs deve existir: {payload}"
     );
     assert_eq!(payload["pending_alerts"], 0, "fila vazia: {payload}");
-    assert_eq!(payload["degraded_sources"], serde_json::json!([]), "sem degradação: {payload}");
+    assert_eq!(
+        payload["degraded_sources"],
+        serde_json::json!([]),
+        "sem degradação: {payload}"
+    );
 
     running.stop().await.expect("shutdown limpo");
 }
@@ -934,7 +922,10 @@ async fn ipc_apply_and_revert_profile_drive_real_manager_and_state() {
         },
     )
     .await;
-    assert!(response.ok, "ApplyProfile deveria responder ok: {response:?}");
+    assert!(
+        response.ok,
+        "ApplyProfile deveria responder ok: {response:?}"
+    );
     let payload = response.payload.expect("ApplyProfile deve ter payload");
     assert_eq!(payload["profile"], "jogo", "{payload}");
     assert_eq!(payload["dry_run"], false, "{payload}");
@@ -1207,8 +1198,7 @@ async fn cursor_de_energia_em_memoria_evita_realerta_e_persiste_apos_falha_trans
         ..State::default()
     };
 
-    let running =
-        RunningDaemon::start_with_state(&cfg, deps, initial_state, true).await;
+    let running = RunningDaemon::start_with_state(&cfg, deps, initial_state, true).await;
     let state_path = state_path_for(&running.config_path);
 
     wait_until(
@@ -1276,8 +1266,7 @@ async fn renumeracao_do_canal_reinicia_cursor_e_entrega_eventos_novos() {
         ..State::default()
     };
 
-    let running =
-        RunningDaemon::start_with_state(&cfg, deps, initial_state, false).await;
+    let running = RunningDaemon::start_with_state(&cfg, deps, initial_state, false).await;
     let state_path = state_path_for(&running.config_path);
 
     wait_until(
@@ -1441,7 +1430,9 @@ async fn ipc_get_status_inclui_uptime_fila_pendente_e_fontes_degradadas() {
         .expect("degraded_sources deve ser lista");
     let texts: Vec<&str> = degraded.iter().filter_map(|value| value.as_str()).collect();
     assert!(
-        texts.iter().any(|text| text.contains("LHM offline no teste")),
+        texts
+            .iter()
+            .any(|text| text.contains("LHM offline no teste")),
         "erro de telemetria deve aparecer em degraded_sources: {texts:?}"
     );
     assert!(
@@ -1451,5 +1442,215 @@ async fn ipc_get_status_inclui_uptime_fila_pendente_e_fontes_degradadas() {
         "motivo do sink degradado deve aparecer em degraded_sources: {texts:?}"
     );
 
+    running.stop().await.expect("shutdown limpo");
+}
+
+async fn spawn_fake_session_worker(pipe: String, stop: Arc<std::sync::atomic::AtomicBool>) {
+    let mut client = connect_pipe(&pipe).await;
+    let hello = send_command(&mut client, IpcCommand::SessionHello).await;
+    assert!(hello.ok, "SessionHello: {hello:?}");
+    while !stop.load(Ordering::SeqCst) {
+        let poll = send_command(&mut client, IpcCommand::SessionPoll).await;
+        if !poll.ok {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            continue;
+        }
+        let Some(payload) = poll.payload else {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            continue;
+        };
+        if let Some(job) = payload.get("job").filter(|value| !value.is_null()) {
+            let job_id = job["id"].as_str().unwrap_or_default().to_string();
+            let kind = job["job"]["kind"].as_str().unwrap_or_default();
+            let mut state: State = payload
+                .get("state")
+                .cloned()
+                .and_then(|value| serde_json::from_value(value).ok())
+                .unwrap_or_default();
+            match kind {
+                "enter_game" => state.active_profile = Some("jogo".to_string()),
+                "enter_work" => state.active_profile = Some("trabalho".to_string()),
+                "apply_parsec" => {
+                    state.parsec_saved_mode = Some(pc_guard_core::state::SavedDisplayMode {
+                        device: r"\\.\DISPLAY1".to_string(),
+                        width: 2560,
+                        height: 1440,
+                        refresh_hz: 165,
+                    });
+                }
+                "ensure_login" => state.active_profile = Some("jogo".to_string()),
+                _ => {}
+            }
+            let complete = send_command(
+                &mut client,
+                IpcCommand::SessionComplete {
+                    job_id,
+                    ok: true,
+                    payload: Some(serde_json::json!({
+                        "actions": ["fake"],
+                        "state": state,
+                    })),
+                    error: None,
+                },
+            )
+            .await;
+            assert!(complete.ok, "SessionComplete: {complete:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn modes_session_switch_updates_status_without_reload_or_closing_apps() {
+    let mut cfg = base_config();
+    cfg.modes.enabled = true;
+    let alerts = RecordingAlerts::new();
+    let telemetry = Arc::new(ScriptedTelemetry::new(vec![]));
+    let power = Arc::new(ScriptedPower::new(vec![]));
+    let (deps, backends) = dependencies(
+        alerts,
+        telemetry,
+        power,
+        Arc::new(StepClock::stepping_one_second()),
+    );
+
+    let running = RunningDaemon::start(&cfg, deps).await;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_stop = Arc::clone(&stop);
+    let worker_pipe = running.pipe.clone();
+    let worker = tokio::spawn(async move {
+        spawn_fake_session_worker(worker_pipe, worker_stop).await;
+    });
+
+    let mut client = connect_pipe(&running.pipe).await;
+    wait_for_status(
+        &mut client,
+        Duration::from_secs(3),
+        "worker da sessão conectado",
+        |payload| payload["session_worker"] == true,
+    )
+    .await;
+
+    let apply = send_command(
+        &mut client,
+        IpcCommand::ApplyProfile {
+            name: "jogo".to_string(),
+            dry_run: false,
+            force: false,
+        },
+    )
+    .await;
+    assert!(apply.ok, "ApplyProfile jogo via worker: {apply:?}");
+
+    let status = send_command(&mut client, IpcCommand::GetStatus).await;
+    let status_payload = status.payload.expect("GetStatus payload");
+    assert_eq!(
+        status_payload["active_profile"], "jogo",
+        "status deve refletir o perfil sem reload: {status_payload}"
+    );
+    assert!(
+        backends.process.closed().is_empty(),
+        "o teste não deve fechar apps reais: {:?}",
+        backends.process.closed()
+    );
+
+    let state_raw = fs::read_to_string(state_path_for(&running.config_path)).expect("state.json");
+    assert!(
+        state_raw.contains("\"jogo\""),
+        "state.json deve persistir jogo: {state_raw}"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = worker.await;
+    running.stop().await.expect("shutdown limpo");
+}
+
+#[tokio::test]
+async fn parsec_overlay_does_not_become_active_profile() {
+    let mut cfg = base_config();
+    cfg.modes.enabled = true;
+    cfg.parsec.enabled = true;
+    cfg.parsec.poll_interval_secs = 1;
+    let alerts = RecordingAlerts::new();
+    let telemetry = Arc::new(ScriptedTelemetry::new(vec![]));
+    let power = Arc::new(ScriptedPower::new(vec![]));
+    let (deps, _backends) = dependencies(
+        alerts,
+        telemetry,
+        power,
+        Arc::new(StepClock::stepping_one_second()),
+    );
+
+    let running = RunningDaemon::start(&cfg, deps).await;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_stop = Arc::clone(&stop);
+    let worker_pipe = running.pipe.clone();
+    let worker = tokio::spawn(async move {
+        spawn_fake_session_worker(worker_pipe, worker_stop).await;
+    });
+
+    let mut client = connect_pipe(&running.pipe).await;
+    wait_for_status(
+        &mut client,
+        Duration::from_secs(3),
+        "worker da sessão conectado",
+        |payload| payload["session_worker"] == true,
+    )
+    .await;
+
+    let apply_work = send_command(
+        &mut client,
+        IpcCommand::ApplyProfile {
+            name: "trabalho".to_string(),
+            dry_run: false,
+            force: false,
+        },
+    )
+    .await;
+    assert!(apply_work.ok, "aplicar trabalho: {apply_work:?}");
+
+    let report = send_command(
+        &mut client,
+        IpcCommand::ReportParsec {
+            guests: vec!["Ana".to_string()],
+        },
+    )
+    .await;
+    assert!(report.ok, "ReportParsec: {report:?}");
+
+    wait_for_status(
+        &mut client,
+        Duration::from_secs(5),
+        "convidado Parsec visível no status",
+        |payload| {
+            payload["parsec_guests"]
+                .as_array()
+                .map(|items| items.iter().any(|item| item == "Ana"))
+                .unwrap_or(false)
+        },
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let status = send_command(&mut client, IpcCommand::GetStatus)
+        .await
+        .payload
+        .expect("GetStatus após overlay Parsec");
+    assert_eq!(
+        status["active_profile"], "trabalho",
+        "Parsec não pode substituir o perfil ativo: {status}"
+    );
+
+    let listed = send_command(&mut client, IpcCommand::ListProfiles).await;
+    let profiles = listed.payload.unwrap()["profiles"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !profiles.iter().any(|name| name == "parsec"),
+        "parsec não deve aparecer na lista de perfis: {profiles:?}"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = worker.await;
     running.stop().await.expect("shutdown limpo");
 }

@@ -65,6 +65,19 @@ impl ProfileManager {
         self.lock_state().active_profile.clone()
     }
 
+    /// Recarrega o estado em memória a partir do `state.json`.
+    ///
+    /// O worker da sessão grava o perfil ativo no disco; sem esta recarga o
+    /// `GetStatus` continua devolvendo a cópia lida na criação do manager.
+    pub fn reload_from_store(&self) -> Result<()> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        let state = store.load().map_err(anyhow::Error::from)?;
+        *self.lock_state() = state;
+        Ok(())
+    }
+
     pub fn apply_profile(&self, name: &str, dry_run: bool) -> Result<ProfileApplyReport> {
         let profile = self
             .profiles
@@ -306,10 +319,7 @@ impl ProfileManager {
         let mut modes = Vec::with_capacity(targets.len());
         for target in targets {
             let available = self.display.list_modes(&target.device).with_context(|| {
-                format!(
-                    "falha ao consultar modos suportados de '{}'",
-                    target.device
-                )
+                format!("falha ao consultar modos suportados de '{}'", target.device)
             })?;
             let mode = DisplayMode {
                 device: target.device.clone(),

@@ -119,9 +119,10 @@ impl ModeHost for WindowsModeHost {
     fn docker_running(&mut self) -> bool {
         run_command("docker", &["desktop", "status"])
             .map(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .lines()
-                    .any(|line| line.trim() == "Status running" || line.contains("Status") && line.contains("running"))
+                String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+                    line.trim() == "Status running"
+                        || line.contains("Status") && line.contains("running")
+                })
             })
             .unwrap_or(false)
     }
@@ -169,15 +170,12 @@ impl ModeHost for WindowsModeHost {
         Ok(snapshot_processes()?
             .into_iter()
             .filter(|process| {
-                let stem = process
-                    .name
-                    .strip_suffix(".exe")
-                    .unwrap_or(&process.name);
+                let stem = process.name.strip_suffix(".exe").unwrap_or(&process.name);
                 names.iter().any(|name| stem.eq_ignore_ascii_case(name))
-                    || process.path.as_deref().is_some_and(|path| {
-                        path.to_ascii_lowercase()
-                            .contains(r"\docker\docker\")
-                    })
+                    || process
+                        .path
+                        .as_deref()
+                        .is_some_and(|path| path.to_ascii_lowercase().contains(r"\docker\docker\"))
             })
             .map(|process| process.pid)
             .collect())
@@ -241,7 +239,10 @@ impl ModeHost for WindowsModeHost {
     }
 
     fn windows_game_mode(&mut self) -> Result<bool> {
-        Ok(read_hkcu_dword(r"Software\Microsoft\GameBar", "AutoGameModeEnabled")?.unwrap_or(1) != 0)
+        Ok(
+            read_hkcu_dword(r"Software\Microsoft\GameBar", "AutoGameModeEnabled")?.unwrap_or(1)
+                != 0,
+        )
     }
 
     fn set_windows_game_mode(&mut self, enabled: bool) -> Result<()> {
@@ -263,8 +264,12 @@ impl ModeHost for WindowsModeHost {
             if !output.status.success() {
                 continue;
             }
-            let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
-            if let Some(list) = value.pointer("/result/agents").and_then(|item| item.as_array()) {
+            let value: serde_json::Value =
+                serde_json::from_slice(&output.stdout).unwrap_or_default();
+            if let Some(list) = value
+                .pointer("/result/agents")
+                .and_then(|item| item.as_array())
+            {
                 for agent in list {
                     if let Some(id) = agent.get("orcaSessionId").and_then(|item| item.as_str()) {
                         agents.push(OrcaResumeAgent {
@@ -308,13 +313,19 @@ impl ModeHost for WindowsModeHost {
         let target = format!("orca_session_id:{session_id}");
         let output = run_command("orca", &["agent", "send", &target, message, "--json"])?;
         let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
-        Ok(value.get("ok").and_then(|item| item.as_bool()).unwrap_or(false))
+        Ok(value
+            .get("ok")
+            .and_then(|item| item.as_bool())
+            .unwrap_or(false))
     }
 
     fn orca_run_automation(&mut self, id: &str) -> Result<bool> {
         let output = run_command("orca", &["automations", "run", id, "--json"])?;
         let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
-        Ok(value.get("ok").and_then(|item| item.as_bool()).unwrap_or(false))
+        Ok(value
+            .get("ok")
+            .and_then(|item| item.as_bool())
+            .unwrap_or(false))
     }
 
     fn process_orca_running(&mut self) -> bool {
@@ -400,6 +411,7 @@ impl ModeHost for WindowsModeHost {
 
     fn log(&mut self, message: &str) {
         eprintln!("pc-guard: {message}");
+        pc_guard_core::append_log_line(&pc_guard_core::default_log_path(), message);
     }
 }
 
@@ -431,7 +443,8 @@ pub fn snapshot_processes() -> Result<Vec<ProcessSnapshot>> {
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or(serde_json::Value::Null);
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or(serde_json::Value::Null);
     let items = match value {
         serde_json::Value::Array(items) => items,
         serde_json::Value::Object(_) => vec![value],
@@ -442,7 +455,10 @@ pub fn snapshot_processes() -> Result<Vec<ProcessSnapshot>> {
         .filter_map(|item| {
             Some(ProcessSnapshot {
                 pid: item.get("ProcessId")?.as_u64()? as u32,
-                parent_pid: item.get("ParentProcessId").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                parent_pid: item
+                    .get("ParentProcessId")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as u32,
                 name: item
                     .get("Name")
                     .and_then(|v| v.as_str())
@@ -539,8 +555,56 @@ pub fn display_supports(device: &str, width: u32, height: u32, refresh_hz: u32) 
     false
 }
 
+fn resolved_refresh_hz(device: &str, width: u32, height: u32, requested: u32) -> u32 {
+    if display_supports_exact(device, width, height, requested) {
+        return requested;
+    }
+    if requested == 60 && display_supports_exact(device, width, height, 59) {
+        return 59;
+    }
+    if requested == 59 && display_supports_exact(device, width, height, 60) {
+        return 60;
+    }
+    requested
+}
+
+fn display_supports_exact(device: &str, width: u32, height: u32, refresh_hz: u32) -> bool {
+    let device_wide = wide(device);
+    let mut index = 0u32;
+    loop {
+        let mut devmode = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let ok = unsafe {
+            EnumDisplaySettingsW(
+                PCWSTR(device_wide.as_ptr()),
+                ENUM_DISPLAY_SETTINGS_MODE(index),
+                &mut devmode,
+            )
+            .as_bool()
+        };
+        if !ok {
+            break;
+        }
+        index += 1;
+        if devmode.dmPelsWidth == width
+            && devmode.dmPelsHeight == height
+            && devmode.dmDisplayFrequency == refresh_hz
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn apply_display(sample: &DisplaySample, persist: bool, test_only: bool) -> Result<()> {
-    if !display_supports(&sample.device, sample.width, sample.height, sample.refresh_hz) {
+    if !display_supports(
+        &sample.device,
+        sample.width,
+        sample.height,
+        sample.refresh_hz,
+    ) {
         bail!(
             "O monitor não aceita {}x{} @ {} Hz.",
             sample.width,
@@ -548,6 +612,12 @@ pub fn apply_display(sample: &DisplaySample, persist: bool, test_only: bool) -> 
             sample.refresh_hz
         );
     }
+    let refresh_hz = resolved_refresh_hz(
+        &sample.device,
+        sample.width,
+        sample.height,
+        sample.refresh_hz,
+    );
     let device_wide = wide(&sample.device);
     let mut current = DEVMODEW {
         dmSize: size_of::<DEVMODEW>() as u16,
@@ -562,7 +632,7 @@ pub fn apply_display(sample: &DisplaySample, persist: bool, test_only: bool) -> 
     }
     current.dmPelsWidth = sample.width;
     current.dmPelsHeight = sample.height;
-    current.dmDisplayFrequency = sample.refresh_hz;
+    current.dmDisplayFrequency = refresh_hz;
     current.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
     let flags = if test_only {
         CDS_TYPE(2)
@@ -599,7 +669,10 @@ pub fn default_parsec_log_path() -> PathBuf {
     appdata.join("Parsec").join("log.txt")
 }
 
-pub fn read_parsec_log(path: &Path, cursor: &mut ParsecLogCursor) -> Result<Vec<crate::parsec::ParsecLogEvent>> {
+pub fn read_parsec_log(
+    path: &Path,
+    cursor: &mut ParsecLogCursor,
+) -> Result<Vec<crate::parsec::ParsecLogEvent>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -623,7 +696,11 @@ pub fn send_vk(vk: u16, down: bool) -> Result<()> {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(vk),
                 wScan: scan,
-                dwFlags: if down { Default::default() } else { KEYEVENTF_KEYUP },
+                dwFlags: if down {
+                    Default::default()
+                } else {
+                    KEYEVENTF_KEYUP
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -760,23 +837,27 @@ fn enum_subkeys(path: &str) -> Result<Vec<String>> {
 }
 
 fn read_hkcu_dword(path: &str, name: &str) -> Result<Option<u32>> {
-    read_hkcu_value(path, name).map(|value| value.and_then(|bytes| {
-        if bytes.len() >= 4 {
-            Some(u32::from_le_bytes(bytes[..4].try_into().ok()?))
-        } else {
-            None
-        }
-    }))
+    read_hkcu_value(path, name).map(|value| {
+        value.and_then(|bytes| {
+            if bytes.len() >= 4 {
+                Some(u32::from_le_bytes(bytes[..4].try_into().ok()?))
+            } else {
+                None
+            }
+        })
+    })
 }
 
 fn read_hkcu_qword(path: &str, name: &str) -> Result<Option<u64>> {
-    read_hkcu_value(path, name).map(|value| value.and_then(|bytes| {
-        if bytes.len() >= 8 {
-            Some(u64::from_le_bytes(bytes[..8].try_into().ok()?))
-        } else {
-            None
-        }
-    }))
+    read_hkcu_value(path, name).map(|value| {
+        value.and_then(|bytes| {
+            if bytes.len() >= 8 {
+                Some(u64::from_le_bytes(bytes[..8].try_into().ok()?))
+            } else {
+                None
+            }
+        })
+    })
 }
 
 fn read_hkcu_value(path: &str, name: &str) -> Result<Option<Vec<u8>>> {
@@ -846,15 +927,9 @@ fn write_hkcu_dword(path: &str, name: &str, value: u32) -> Result<()> {
         .context("criar chave GameBar")?;
         let wide_name = wide(name);
         let bytes = value.to_le_bytes();
-        RegSetValueExW(
-            hkey,
-            PCWSTR(wide_name.as_ptr()),
-            0,
-            REG_DWORD,
-            Some(&bytes),
-        )
-        .ok()
-        .context("gravar AutoGameModeEnabled")?;
+        RegSetValueExW(hkey, PCWSTR(wide_name.as_ptr()), 0, REG_DWORD, Some(&bytes))
+            .ok()
+            .context("gravar AutoGameModeEnabled")?;
         let _ = RegCloseKey(hkey);
         Ok(())
     }
@@ -868,13 +943,15 @@ pub fn execute_session_job(
     match job {
         crate::session::SessionJobKind::QueryGameWarnings => {
             let mut host = WindowsModeHost::new();
-            let mut engine = crate::engine::ModeEngine::new(&config.modes, &mut host, std::process::id());
+            let mut engine =
+                crate::engine::ModeEngine::new(&config.modes, &mut host, std::process::id());
             let warnings = engine.game_warnings()?;
             Ok(serde_json::json!({ "warnings": warnings }))
         }
         crate::session::SessionJobKind::EnterGame { force, dry_run } => {
             let mut host = WindowsModeHost::new();
-            let mut engine = crate::engine::ModeEngine::new(&config.modes, &mut host, std::process::id());
+            let mut engine =
+                crate::engine::ModeEngine::new(&config.modes, &mut host, std::process::id());
             let outcome = engine.enter_game(state, *force, *dry_run)?;
             if !outcome.warnings.is_empty() && !*force {
                 bail!("{}", outcome.message);
@@ -886,13 +963,15 @@ pub fn execute_session_job(
             relaunch_apps,
         } => {
             let mut host = WindowsModeHost::new();
-            let mut engine = crate::engine::ModeEngine::new(&config.modes, &mut host, std::process::id());
+            let mut engine =
+                crate::engine::ModeEngine::new(&config.modes, &mut host, std::process::id());
             let outcome = engine.enter_work(state, *dry_run, *relaunch_apps)?;
             Ok(serde_json::to_value(outcome)?)
         }
         crate::session::SessionJobKind::EnsureLogin => {
             let mut host = WindowsModeHost::new();
-            let mut engine = crate::engine::ModeEngine::new(&config.modes, &mut host, std::process::id());
+            let mut engine =
+                crate::engine::ModeEngine::new(&config.modes, &mut host, std::process::id());
             let outcome = engine.ensure_login(state, false)?;
             Ok(serde_json::to_value(outcome)?)
         }
@@ -935,9 +1014,6 @@ fn apply_parsec_mode(
         refresh_hz: config.parsec.mode.refresh_hz,
     };
     apply_display(&target, false, dry_run)?;
-    if !dry_run {
-        state.active_profile = Some("parsec".to_string());
-    }
     Ok(serde_json::json!({
         "message": format!("Modo Parsec: {}x{} @ {} Hz", target.width, target.height, target.refresh_hz)
     }))
