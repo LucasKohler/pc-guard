@@ -158,11 +158,44 @@ fn starter_profiles_use_displays_with_device_and_launch_apps() {
     assert!(jogo.power_plan.is_none());
     assert!(jogo.displays.is_empty());
 
-    let parsec = cfg.profiles.get("parsec").unwrap();
-    assert!(parsec.displays.is_empty());
+    assert!(
+        !cfg.profiles.contains_key("parsec"),
+        "parsec não é perfil; o overlay fica em [parsec]"
+    );
     assert_eq!(cfg.parsec.mode.width, 1920);
     assert_eq!(cfg.parsec.mode.height, 1080);
     assert_eq!(cfg.parsec.mode.refresh_hz, 60);
+}
+
+#[test]
+fn legacy_profiles_parsec_is_ignored_instead_of_failing_validation() {
+    let mut cfg = AppConfig::default_starter();
+    let mut toml = cfg.to_toml_string().expect("serializar starter");
+    toml.push_str(
+        r#"
+[profiles.parsec]
+description = "legado"
+"#,
+    );
+    let parsed =
+        AppConfig::from_toml_str(&toml).expect("config com [profiles.parsec] deve carregar");
+    assert!(!parsed.profiles.contains_key("parsec"));
+    assert!(parsed.profiles.contains_key("trabalho"));
+    assert!(parsed.profiles.contains_key("jogo"));
+    cfg.profiles.insert(
+        "parsec".to_string(),
+        pc_guard_core::config::ProfileConfig {
+            description: "ainda em memória".to_string(),
+            power_plan: None,
+            displays: vec![],
+            launch_apps: vec![],
+            close_apps: vec![],
+        },
+    );
+    assert!(
+        cfg.validate().is_ok(),
+        "validate não deve falhar só porque o mapa ainda tem parsec"
+    );
 }
 
 #[test]

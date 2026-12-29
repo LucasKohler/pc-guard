@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::modes::{DiscordMuteConfig, ModesConfig, ParsecConfig};
 
-pub const STARTER_PROFILES: [&str; 3] = ["trabalho", "jogo", "parsec"];
+pub const STARTER_PROFILES: [&str; 2] = ["trabalho", "jogo"];
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ConfigError {
@@ -133,19 +133,6 @@ impl AppConfig {
             },
         );
 
-        profiles.insert(
-            "parsec".to_string(),
-            ProfileConfig {
-                description:
-                    "Modo Parsec: Full HD 60 Hz no monitor principal, sem gravar no registro"
-                        .to_string(),
-                power_plan: None,
-                displays: vec![],
-                launch_apps: vec![],
-                close_apps: vec![],
-            },
-        );
-
         Self {
             general: GeneralConfig {
                 log_level: "info".to_string(),
@@ -185,10 +172,21 @@ impl AppConfig {
     }
 
     pub fn from_toml_str(input: &str) -> Result<Self, ConfigError> {
-        let config: AppConfig =
+        let mut config: AppConfig =
             toml::from_str(input).map_err(|err| ConfigError::InvalidToml(err.to_string()))?;
+        config.migrate_legacy_parsec_profile();
         config.validate()?;
         Ok(config)
+    }
+
+    /// `[profiles.parsec]` vinha das configs antigas. Parsec é overlay de
+    /// monitor, não perfil: a entrada é ignorada para a carga não falhar.
+    fn migrate_legacy_parsec_profile(&mut self) {
+        if self.profiles.remove("parsec").is_some() {
+            eprintln!(
+                "pc-guard: ignorando [profiles.parsec]; Parsec é um ajuste automático de monitor, não um perfil"
+            );
+        }
     }
 
     pub fn to_toml_string(&self) -> Result<String, ConfigError> {

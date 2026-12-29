@@ -613,3 +613,26 @@ fn snapshot_marker_distinguishes_real_current_profile_from_no_active_profile() {
     fx.manager.revert_profile().unwrap();
     assert_eq!(fx.manager.active_profile().as_deref(), Some("trabalho"));
 }
+
+#[test]
+fn reload_from_store_picks_up_profile_written_outside_the_manager() {
+    let fx = fixture(default_profiles(full_profile()));
+    assert_eq!(fx.manager.active_profile(), None);
+
+    fx.state_store
+        .save(&pc_guard_core::state::State {
+            active_profile: Some("jogo".to_string()),
+            ..pc_guard_core::state::State::default()
+        })
+        .unwrap();
+    assert_eq!(
+        fx.manager.active_profile(),
+        None,
+        "sem recarga o manager mantém a cópia antiga"
+    );
+
+    fx.manager
+        .reload_from_store()
+        .expect("recarregar state.json");
+    assert_eq!(fx.manager.active_profile().as_deref(), Some("jogo"));
+}

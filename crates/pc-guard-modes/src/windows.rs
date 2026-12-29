@@ -411,6 +411,7 @@ impl ModeHost for WindowsModeHost {
 
     fn log(&mut self, message: &str) {
         eprintln!("pc-guard: {message}");
+        pc_guard_core::append_log_line(&pc_guard_core::default_log_path(), message);
     }
 }
 
@@ -554,6 +555,49 @@ pub fn display_supports(device: &str, width: u32, height: u32, refresh_hz: u32) 
     false
 }
 
+fn resolved_refresh_hz(device: &str, width: u32, height: u32, requested: u32) -> u32 {
+    if display_supports_exact(device, width, height, requested) {
+        return requested;
+    }
+    if requested == 60 && display_supports_exact(device, width, height, 59) {
+        return 59;
+    }
+    if requested == 59 && display_supports_exact(device, width, height, 60) {
+        return 60;
+    }
+    requested
+}
+
+fn display_supports_exact(device: &str, width: u32, height: u32, refresh_hz: u32) -> bool {
+    let device_wide = wide(device);
+    let mut index = 0u32;
+    loop {
+        let mut devmode = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let ok = unsafe {
+            EnumDisplaySettingsW(
+                PCWSTR(device_wide.as_ptr()),
+                ENUM_DISPLAY_SETTINGS_MODE(index),
+                &mut devmode,
+            )
+            .as_bool()
+        };
+        if !ok {
+            break;
+        }
+        index += 1;
+        if devmode.dmPelsWidth == width
+            && devmode.dmPelsHeight == height
+            && devmode.dmDisplayFrequency == refresh_hz
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn apply_display(sample: &DisplaySample, persist: bool, test_only: bool) -> Result<()> {
     if !display_supports(
         &sample.device,
@@ -568,6 +612,12 @@ pub fn apply_display(sample: &DisplaySample, persist: bool, test_only: bool) -> 
             sample.refresh_hz
         );
     }
+    let refresh_hz = resolved_refresh_hz(
+        &sample.device,
+        sample.width,
+        sample.height,
+        sample.refresh_hz,
+    );
     let device_wide = wide(&sample.device);
     let mut current = DEVMODEW {
         dmSize: size_of::<DEVMODEW>() as u16,
@@ -582,7 +632,7 @@ pub fn apply_display(sample: &DisplaySample, persist: bool, test_only: bool) -> 
     }
     current.dmPelsWidth = sample.width;
     current.dmPelsHeight = sample.height;
-    current.dmDisplayFrequency = sample.refresh_hz;
+    current.dmDisplayFrequency = refresh_hz;
     current.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
     let flags = if test_only {
         CDS_TYPE(2)
@@ -964,9 +1014,6 @@ fn apply_parsec_mode(
         refresh_hz: config.parsec.mode.refresh_hz,
     };
     apply_display(&target, false, dry_run)?;
-    if !dry_run {
-        state.active_profile = Some("parsec".to_string());
-    }
     Ok(serde_json::json!({
         "message": format!("Modo Parsec: {}x{} @ {} Hz", target.width, target.height, target.refresh_hz)
     }))

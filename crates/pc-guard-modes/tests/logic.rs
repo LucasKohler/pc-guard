@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 use pc_guard_core::modes::{DisplayModeConfig, ModesConfig, PieceConfig, PieceKind};
 use pc_guard_core::AppConfig;
 use pc_guard_modes::{
-    descendants, evaluate_mic_usage, glob_match, is_parsec_resolution, matching_pids,
-    parse_parsec_line, preserved_pids, refresh_compatible, restore_mode, DisplaySample,
-    MicAppMatch, MicKeyState, ParsecLogCursor, ParsecLogEvent, ParsecWatchState, ParsecWatchTick,
-    ProcessSnapshot,
+    descendants, evaluate_mic_usage, glob_match, guests_from_log_files, guests_from_log_texts,
+    is_parsec_resolution, matching_pids, parse_parsec_line, preserved_pids, refresh_compatible,
+    restore_mode, DisplaySample, MicAppMatch, MicKeyState, ParsecLogCursor, ParsecLogEvent,
+    ParsecWatchState, ParsecWatchTick, ProcessSnapshot,
 };
 
 fn proc(
@@ -166,6 +166,24 @@ fn parsec_initial_scan_does_not_switch_display() {
 }
 
 #[test]
+fn parsec_guest_scan_reads_rotated_log_and_current_log() {
+    let guests = guests_from_log_texts([
+        "[t] [I] Ana connected.\n",
+        "[t] [I] Bia connected.\n[t] [I] Bia disconnected.\n",
+    ]);
+    assert_eq!(guests, vec!["Ana".to_string()]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log.txt");
+    std::fs::write(dir.path().join("log.txt.1"), "[t] [I] Ana connected.\n").unwrap();
+    std::fs::write(&log, "[t] [I] host ready.\n").unwrap();
+    assert_eq!(guests_from_log_files(&log), vec!["Ana".to_string()]);
+
+    std::fs::write(&log, "[t] [I] Ana disconnected.\n").unwrap();
+    assert!(guests_from_log_files(&log).is_empty());
+}
+
+#[test]
 fn display_matching_treats_59_and_60_as_parsec_and_rejects_blank_saved_mode() {
     let parsec = DisplayModeConfig {
         width: 1920,
@@ -265,10 +283,11 @@ fn microphone_evaluator_requires_start_without_stop_after_boot_and_open_app() {
 }
 
 #[test]
-fn starter_config_has_three_modes_without_forced_power_or_monitor_on_trabalho_jogo() {
+fn starter_config_has_trabalho_and_jogo_without_forced_power_or_monitor() {
     let cfg = AppConfig::default_starter();
     assert!(cfg.validate().is_ok());
-    assert_eq!(cfg.profiles.len(), 3);
+    assert_eq!(cfg.profiles.len(), 2);
+    assert!(!cfg.profiles.contains_key("parsec"));
     assert!(cfg.profiles["trabalho"].power_plan.is_none());
     assert!(cfg.profiles["trabalho"].displays.is_empty());
     assert!(cfg.profiles["jogo"].power_plan.is_none());

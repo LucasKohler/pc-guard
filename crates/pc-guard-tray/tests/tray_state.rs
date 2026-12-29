@@ -1,5 +1,8 @@
 use pc_guard_core::protocol::{IpcCommand, IpcRequest, IpcResponse};
-use pc_guard_tray::{ActionOutcome, IpcTransport, PollOutcome, TransportError, TrayController};
+use pc_guard_tray::{
+    switch_failure_message, switch_start_message, switch_success_message, ActionOutcome,
+    IpcTransport, PollOutcome, TransportError, TrayController,
+};
 use serde_json::{json, Value};
 
 struct FakeService {
@@ -158,7 +161,8 @@ fn menu_perfis_marca_ativo_e_atualiza_quando_lista_ou_ativo_mudam() {
         .iter()
         .map(|item| item.name.as_str())
         .collect();
-    assert_eq!(names, vec!["dev-pessoal", "parsec", "trabalho"]);
+    assert_eq!(names, vec!["dev-pessoal", "trabalho"]);
+    assert_eq!(menu.parsec_status, "Parsec: nenhum convidado");
     let checked: Vec<&str> = menu
         .profiles
         .iter()
@@ -435,4 +439,31 @@ fn get_status_sem_campo_de_saude_transita_para_desconectado_com_acoes_desabilita
     assert_eq!(view.menu.profiles.len(), 2);
     assert!(view.menu.profiles.iter().all(|item| !item.enabled));
     assert_eq!(service.received, vec![IpcCommand::GetStatus]);
+}
+
+#[test]
+fn parsec_nao_aparece_como_perfil_e_vira_linha_de_status() {
+    let mut tray = TrayController::new();
+    let mut payload = status("ok", 50.0, 45.0, Some("jogo"));
+    payload["parsec_guests"] = json!(["Ana"]);
+    let mut service = FakeService::new(payload, &["jogo", "parsec", "trabalho"]);
+    assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
+
+    let menu = tray.view().menu;
+    let names: Vec<&str> = menu
+        .profiles
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["jogo", "trabalho"]);
+    assert_eq!(menu.parsec_status, "Parsec: convidado conectado");
+    assert!(tray.view().tooltip.contains("Parsec: convidado conectado"));
+}
+
+#[test]
+fn mensagens_de_troca_de_modo_ficam_em_pt_br() {
+    assert_eq!(switch_start_message("jogo"), "Aplicando modo jogo...");
+    assert_eq!(switch_success_message("jogo"), "Modo jogo ativo");
+    assert_eq!(switch_success_message("trabalho"), "Modo trabalho ativo");
+    assert!(switch_failure_message("jogo", "timeout").contains("Falha ao aplicar modo jogo"));
 }

@@ -22,6 +22,7 @@ pub struct NativeTrayMenu {
     discord_status: MenuItem,
     discord_pause: MenuItem,
     discord_record: MenuItem,
+    parsec_status: MenuItem,
     quit: MenuItem,
     profile_items: Vec<CheckMenuItem>,
     profile_names: Vec<String>,
@@ -85,6 +86,10 @@ impl NativeTrayMenu {
         let _ = menu.append(&discord_record);
 
         let _ = menu.append(&PredefinedMenuItem::separator());
+        let parsec_status = MenuItem::new(model.parsec_status.as_str(), false, None);
+        let _ = menu.append(&parsec_status);
+
+        let _ = menu.append(&PredefinedMenuItem::separator());
         let quit = MenuItem::with_id(model.quit.id, model.quit.label, model.quit.enabled, None);
         let _ = menu.append(&quit);
 
@@ -100,6 +105,7 @@ impl NativeTrayMenu {
             discord_status,
             discord_pause,
             discord_record,
+            parsec_status,
             quit,
             profile_items: Vec::new(),
             profile_names: Vec::new(),
@@ -123,6 +129,7 @@ impl NativeTrayMenu {
         self.discord_status.set_text(model.discord_status.as_str());
         sync_fixed_entry(&self.discord_pause, &model.discord_pause);
         sync_fixed_entry(&self.discord_record, &model.discord_record);
+        let _ = self.parsec_status.set_text(model.parsec_status.as_str());
         sync_fixed_entry(&self.quit, &model.quit);
 
         let names_match = self.profile_names.len() == model.profiles.len()

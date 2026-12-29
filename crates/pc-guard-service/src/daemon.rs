@@ -339,7 +339,18 @@ impl Daemon {
         })?;
         let state_store = StateStore::new(state_path_for(&options.config_path));
         let initial_power_cursor = match state_store.load() {
-            Ok(state) => state.last_power_record_id,
+            Ok(mut state) => {
+                if state.active_profile.as_deref() == Some("parsec") {
+                    state.active_profile = None;
+                    if let Err(err) = state_store.save(&state) {
+                        tracing::warn!(
+                            error = %err,
+                            "falha ao limpar active_profile=parsec legado"
+                        );
+                    }
+                }
+                state.last_power_record_id
+            }
             Err(err) => {
                 tracing::warn!(
                     error = %err,
@@ -943,7 +954,11 @@ fn handle_request(inner: &DaemonInner, request: IpcRequest) -> IpcResponse {
                         current.busy = incoming.busy;
                         current.busy_step = incoming.busy_step;
                         current.last_result = incoming.last_result;
+                        if current.active_profile.as_deref() == Some("parsec") {
+                            current.active_profile = None;
+                        }
                         let _ = inner.state_store.save(&current);
+                        sync_profiles_from_store(inner);
                     }
                 }
             }
@@ -997,7 +1012,7 @@ fn get_status(inner: &DaemonInner) -> Result<Value> {
         }
     };
     let telemetry = status.telemetry;
-    let active_profile = manager.active_profile();
+    let active_profile = manager.active_profile().filter(|name| name != "parsec");
     let can_revert = manager.last_snapshot().is_some();
     let uptime_secs = inner.clock.now().as_secs();
     let sink = current_alerts(inner);
@@ -1029,7 +1044,11 @@ fn get_status(inner: &DaemonInner) -> Result<Value> {
 
 fn list_profiles(inner: &DaemonInner) -> Result<Value> {
     let manager = current_profiles(inner);
-    let profiles = manager.list_profiles()?;
+    let profiles: Vec<String> = manager
+        .list_profiles()?
+        .into_iter()
+        .filter(|name| name != "parsec")
+        .collect();
     Ok(json!({ "profiles": profiles }))
 }
 
@@ -1078,8 +1097,11 @@ fn apply_profile(inner: &DaemonInner, name: &str, dry_run: bool, force: bool) ->
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let mut state = inner.state_store.load()?;
-            state.active_profile = Some(name.to_string());
-            inner.state_store.save(&state)?;
+            if name != "parsec" {
+                state.active_profile = Some(name.to_string());
+                inner.state_store.save(&state)?;
+            }
+            sync_profiles_from_store(inner);
         }
         return Ok(json!({
             "profile": name,
@@ -1247,6 +1269,16 @@ fn current_profiles(inner: &DaemonInner) -> Arc<ProfileManager> {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     Arc::clone(&guard)
+}
+
+fn sync_profiles_from_store(inner: &DaemonInner) {
+    let manager = current_profiles(inner);
+    if let Err(err) = manager.reload_from_store() {
+        tracing::warn!(
+            error = %err,
+            "falha ao sincronizar ProfileManager com state.json"
+        );
+    }
 }
 
 #[cfg(all(test, windows))]

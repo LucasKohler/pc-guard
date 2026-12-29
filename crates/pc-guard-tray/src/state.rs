@@ -39,6 +39,7 @@ pub struct StatusReport {
     pub discord_paused: bool,
     pub discord_holding: bool,
     pub discord_apps: Vec<String>,
+    pub parsec_guests: Vec<String>,
 }
 
 impl Default for StatusReport {
@@ -52,6 +53,7 @@ impl Default for StatusReport {
             discord_paused: false,
             discord_holding: false,
             discord_apps: Vec::new(),
+            parsec_guests: Vec::new(),
         }
     }
 }
@@ -101,6 +103,16 @@ impl StatusReport {
                     .collect()
             })
             .unwrap_or_default();
+        let parsec_guests = value
+            .get("parsec_guests")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         Ok(Self {
             health,
@@ -111,6 +123,7 @@ impl StatusReport {
             discord_paused,
             discord_holding,
             discord_apps,
+            parsec_guests,
         })
     }
 }
@@ -289,6 +302,7 @@ pub struct TrayState {
     pub discord_paused: bool,
     pub discord_holding: bool,
     pub discord_apps: Vec<String>,
+    pub parsec_guests: Vec<String>,
 }
 
 impl TrayState {
@@ -304,6 +318,7 @@ impl TrayState {
             discord_paused: false,
             discord_holding: false,
             discord_apps: Vec::new(),
+            parsec_guests: Vec::new(),
         }
     }
 
@@ -311,16 +326,20 @@ impl TrayState {
         self.health = report.health;
         self.cpu_temp_c = report.cpu_temp_c;
         self.gpu_temp_c = report.gpu_temp_c;
-        self.active_profile = report.active_profile;
+        self.active_profile = report.active_profile.filter(|name| name != "parsec");
         self.can_revert = report.can_revert;
         self.last_error = None;
         self.discord_paused = report.discord_paused;
         self.discord_holding = report.discord_holding;
         self.discord_apps = report.discord_apps.clone();
+        self.parsec_guests = report.parsec_guests;
     }
 
     pub fn apply_profiles(&mut self, profiles: Vec<String>) {
-        self.profiles = profiles;
+        self.profiles = profiles
+            .into_iter()
+            .filter(|name| name != "parsec")
+            .collect();
     }
 
     pub fn mark_disconnected(&mut self, error: Option<String>) {
@@ -330,6 +349,7 @@ impl TrayState {
         self.active_profile = None;
         self.can_revert = false;
         self.last_error = error;
+        self.parsec_guests.clear();
     }
 
     pub fn tooltip(&self) -> String {
@@ -356,7 +376,15 @@ impl TrayState {
         } else {
             "Mudo Discord: livre".to_string()
         };
-        format!("{base}\n{mute}")
+        format!("{base}\n{mute}\n{}", self.parsec_status())
+    }
+
+    pub fn parsec_status(&self) -> String {
+        if self.parsec_guests.is_empty() {
+            "Parsec: nenhum convidado".to_string()
+        } else {
+            "Parsec: convidado conectado".to_string()
+        }
     }
 
     pub fn menu(&self) -> MenuModel {
@@ -425,6 +453,7 @@ impl TrayState {
             } else {
                 "Discord: nenhuma IA no microfone".to_string()
             },
+            parsec_status: self.parsec_status(),
         }
     }
 
@@ -470,6 +499,35 @@ pub struct MenuModel {
     pub discord_pause: MenuEntry,
     pub discord_record: MenuEntry,
     pub discord_status: String,
+    pub parsec_status: String,
+}
+
+pub fn switch_start_message(profile: &str) -> String {
+    format!("Aplicando modo {profile}...")
+}
+
+pub fn switch_success_message(profile: &str) -> String {
+    match profile {
+        "jogo" => "Modo jogo ativo".to_string(),
+        "trabalho" => "Modo trabalho ativo".to_string(),
+        other => format!("Modo {other} ativo"),
+    }
+}
+
+pub fn switch_failure_message(profile: &str, error: &str) -> String {
+    format!("Falha ao aplicar modo {profile}: {error}")
+}
+
+pub fn parsec_apply_message() -> &'static str {
+    "Parsec: monitor em 1920x1080 60 Hz"
+}
+
+pub fn parsec_restore_message() -> &'static str {
+    "Parsec: resolução anterior restaurada"
+}
+
+pub fn parsec_failure_message(error: &str) -> String {
+    format!("Falha no ajuste do monitor Parsec: {error}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

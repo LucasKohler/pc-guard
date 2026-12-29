@@ -1444,3 +1444,213 @@ async fn ipc_get_status_inclui_uptime_fila_pendente_e_fontes_degradadas() {
 
     running.stop().await.expect("shutdown limpo");
 }
+
+async fn spawn_fake_session_worker(pipe: String, stop: Arc<std::sync::atomic::AtomicBool>) {
+    let mut client = connect_pipe(&pipe).await;
+    let hello = send_command(&mut client, IpcCommand::SessionHello).await;
+    assert!(hello.ok, "SessionHello: {hello:?}");
+    while !stop.load(Ordering::SeqCst) {
+        let poll = send_command(&mut client, IpcCommand::SessionPoll).await;
+        if !poll.ok {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            continue;
+        }
+        let Some(payload) = poll.payload else {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            continue;
+        };
+        if let Some(job) = payload.get("job").filter(|value| !value.is_null()) {
+            let job_id = job["id"].as_str().unwrap_or_default().to_string();
+            let kind = job["job"]["kind"].as_str().unwrap_or_default();
+            let mut state: State = payload
+                .get("state")
+                .cloned()
+                .and_then(|value| serde_json::from_value(value).ok())
+                .unwrap_or_default();
+            match kind {
+                "enter_game" => state.active_profile = Some("jogo".to_string()),
+                "enter_work" => state.active_profile = Some("trabalho".to_string()),
+                "apply_parsec" => {
+                    state.parsec_saved_mode = Some(pc_guard_core::state::SavedDisplayMode {
+                        device: r"\\.\DISPLAY1".to_string(),
+                        width: 2560,
+                        height: 1440,
+                        refresh_hz: 165,
+                    });
+                }
+                "ensure_login" => state.active_profile = Some("jogo".to_string()),
+                _ => {}
+            }
+            let complete = send_command(
+                &mut client,
+                IpcCommand::SessionComplete {
+                    job_id,
+                    ok: true,
+                    payload: Some(serde_json::json!({
+                        "actions": ["fake"],
+                        "state": state,
+                    })),
+                    error: None,
+                },
+            )
+            .await;
+            assert!(complete.ok, "SessionComplete: {complete:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn modes_session_switch_updates_status_without_reload_or_closing_apps() {
+    let mut cfg = base_config();
+    cfg.modes.enabled = true;
+    let alerts = RecordingAlerts::new();
+    let telemetry = Arc::new(ScriptedTelemetry::new(vec![]));
+    let power = Arc::new(ScriptedPower::new(vec![]));
+    let (deps, backends) = dependencies(
+        alerts,
+        telemetry,
+        power,
+        Arc::new(StepClock::stepping_one_second()),
+    );
+
+    let running = RunningDaemon::start(&cfg, deps).await;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_stop = Arc::clone(&stop);
+    let worker_pipe = running.pipe.clone();
+    let worker = tokio::spawn(async move {
+        spawn_fake_session_worker(worker_pipe, worker_stop).await;
+    });
+
+    let mut client = connect_pipe(&running.pipe).await;
+    wait_for_status(
+        &mut client,
+        Duration::from_secs(3),
+        "worker da sessão conectado",
+        |payload| payload["session_worker"] == true,
+    )
+    .await;
+
+    let apply = send_command(
+        &mut client,
+        IpcCommand::ApplyProfile {
+            name: "jogo".to_string(),
+            dry_run: false,
+            force: false,
+        },
+    )
+    .await;
+    assert!(apply.ok, "ApplyProfile jogo via worker: {apply:?}");
+
+    let status = send_command(&mut client, IpcCommand::GetStatus).await;
+    let status_payload = status.payload.expect("GetStatus payload");
+    assert_eq!(
+        status_payload["active_profile"], "jogo",
+        "status deve refletir o perfil sem reload: {status_payload}"
+    );
+    assert!(
+        backends.process.closed().is_empty(),
+        "o teste não deve fechar apps reais: {:?}",
+        backends.process.closed()
+    );
+
+    let state_raw = fs::read_to_string(state_path_for(&running.config_path)).expect("state.json");
+    assert!(
+        state_raw.contains("\"jogo\""),
+        "state.json deve persistir jogo: {state_raw}"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = worker.await;
+    running.stop().await.expect("shutdown limpo");
+}
+
+#[tokio::test]
+async fn parsec_overlay_does_not_become_active_profile() {
+    let mut cfg = base_config();
+    cfg.modes.enabled = true;
+    cfg.parsec.enabled = true;
+    cfg.parsec.poll_interval_secs = 1;
+    let alerts = RecordingAlerts::new();
+    let telemetry = Arc::new(ScriptedTelemetry::new(vec![]));
+    let power = Arc::new(ScriptedPower::new(vec![]));
+    let (deps, _backends) = dependencies(
+        alerts,
+        telemetry,
+        power,
+        Arc::new(StepClock::stepping_one_second()),
+    );
+
+    let running = RunningDaemon::start(&cfg, deps).await;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_stop = Arc::clone(&stop);
+    let worker_pipe = running.pipe.clone();
+    let worker = tokio::spawn(async move {
+        spawn_fake_session_worker(worker_pipe, worker_stop).await;
+    });
+
+    let mut client = connect_pipe(&running.pipe).await;
+    wait_for_status(
+        &mut client,
+        Duration::from_secs(3),
+        "worker da sessão conectado",
+        |payload| payload["session_worker"] == true,
+    )
+    .await;
+
+    let apply_work = send_command(
+        &mut client,
+        IpcCommand::ApplyProfile {
+            name: "trabalho".to_string(),
+            dry_run: false,
+            force: false,
+        },
+    )
+    .await;
+    assert!(apply_work.ok, "aplicar trabalho: {apply_work:?}");
+
+    let report = send_command(
+        &mut client,
+        IpcCommand::ReportParsec {
+            guests: vec!["Ana".to_string()],
+        },
+    )
+    .await;
+    assert!(report.ok, "ReportParsec: {report:?}");
+
+    wait_for_status(
+        &mut client,
+        Duration::from_secs(5),
+        "convidado Parsec visível no status",
+        |payload| {
+            payload["parsec_guests"]
+                .as_array()
+                .map(|items| items.iter().any(|item| item == "Ana"))
+                .unwrap_or(false)
+        },
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let status = send_command(&mut client, IpcCommand::GetStatus)
+        .await
+        .payload
+        .expect("GetStatus após overlay Parsec");
+    assert_eq!(
+        status["active_profile"], "trabalho",
+        "Parsec não pode substituir o perfil ativo: {status}"
+    );
+
+    let listed = send_command(&mut client, IpcCommand::ListProfiles).await;
+    let profiles = listed.payload.unwrap()["profiles"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !profiles.iter().any(|name| name == "parsec"),
+        "parsec não deve aparecer na lista de perfis: {profiles:?}"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = worker.await;
+    running.stop().await.expect("shutdown limpo");
+}

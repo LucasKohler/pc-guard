@@ -4,7 +4,7 @@ Daemon de controle, saúde e perfis de setup do KOHLER-PC.
 
 - Detecta quedas de energia e reinícios inesperados (Event Log 41/6008) e avisa no Telegram.
 - Monitora temperatura de CPU/GPU e RPM das ventoinhas (NVML + LibreHardwareMonitor).
-- Aplica os modos `trabalho`, `jogo` e `parsec` do KOHLER-PC, com mudo nativo do Discord (F15).
+- Aplica os modos `trabalho` e `jogo` do KOHLER-PC, com overlay automático de monitor do Parsec e mudo nativo do Discord (F15).
 - Expõe o estado e os perfis por Named Pipe (`\\.\pipe\pc-guard`) para o CLI e a bandeja.
 
 Escrito em Rust, local e reversível.
@@ -45,7 +45,7 @@ ambiente `PC_GUARD_CONFIG`, `PC_GUARD_PIPE` e `PC_GUARD_ALLOWED_USER_SID` quando
 ## Configuração
 
 O caminho padrão é `%PROGRAMDATA%\pc-guard\config.toml`. Para criar a configuração inicial
-com os modos `trabalho`, `jogo` e `parsec`:
+com os modos `trabalho` e `jogo`:
 
 ```powershell
 .\target\release\pc-guard.exe config init
@@ -76,8 +76,10 @@ Seções principais do `config.toml`:
   `fan_zero_rpm_cycles`) e `notify_recovery`.
 - `[profiles.<nome>]`: `description`, `power_plan`, `displays` (device, largura, altura, Hz),
   `launch_apps` e `close_apps`. Os modos `trabalho` e `jogo` não forçam energia nem monitor.
+  `[profiles.parsec]` em configs antigas é ignorado: Parsec não é perfil.
 - `[modes]`: orquestração do setup (`login_mode`, peças, Hindsight, OpenBot, preservação de filhos).
-- `[parsec]`: monitor, modo 1920x1080@60, fallback 2560x1440@165, intervalo de 3 s e graça de 15 s.
+- `[parsec]`: overlay automático de monitor (não é perfil): 1920x1080@60 com correção 59 Hz,
+  fallback 2560x1440@165, intervalo de 3 s e graça de 15 s. Lê `%APPDATA%\Parsec\log.txt` e `log.txt.1`.
 - `[discord_mute]`: tecla F15, intervalo de 250 ms e regex das IAs no Consent Store do microfone.
 
 Recarregar a configuração sem reiniciar o serviço (perfis, limites térmicos, intervalo de
@@ -178,8 +180,9 @@ O serviço `pc-guard` continua em LocalSystem (Sessão 0) para energia, temperat
 A bandeja `pc-guard-tray` é o worker da Sessão 1: troca de monitor (`ChangeDisplaySettingsEx`
 com flags 0), abertura/fechamento de apps e AUMIDs, HKCU (Game Bar e microfone), leitura de
 `%APPDATA%\Parsec\log.txt`, `SendInput` F15 e o prompt de confirmação do modo jogo.
-`pc-guard profile apply trabalho|jogo|parsec` (incluindo o `global_prep_cmd` do Sunshine)
-só conclui se a bandeja estiver em execução na sessão do usuário.
+`pc-guard profile apply trabalho|jogo` (e o overlay `parsec`, se ainda for disparado pelo CLI)
+só conclui se a bandeja estiver em execução na sessão do usuário. O perfil ativo continua
+`trabalho` ou `jogo` enquanto o Parsec só ajusta o monitor.
 
 ### Atualizar `C:\ProgramData\pc-guard\config.toml` no KOHLER-PC
 
