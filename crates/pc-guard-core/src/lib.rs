@@ -1,9 +1,12 @@
 pub mod config;
+pub mod logfile;
 pub mod modes;
 pub mod ports;
 pub mod protocol;
 pub mod state;
 pub mod thermal;
+
+pub use logfile::{append_log_line, default_log_path, RotatingLog};
 
 pub use config::AppConfig;
 pub use modes::{

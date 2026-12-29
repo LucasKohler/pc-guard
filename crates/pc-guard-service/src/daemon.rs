@@ -339,7 +339,18 @@ impl Daemon {
         })?;
         let state_store = StateStore::new(state_path_for(&options.config_path));
         let initial_power_cursor = match state_store.load() {
-            Ok(state) => state.last_power_record_id,
+            Ok(mut state) => {
+                if state.active_profile.as_deref() == Some("parsec") {
+                    state.active_profile = None;
+                    if let Err(err) = state_store.save(&state) {
+                        tracing::warn!(
+                            error = %err,
+                            "falha ao limpar active_profile=parsec legado"
+                        );
+                    }
+                }
+                state.last_power_record_id
+            }
             Err(err) => {
                 tracing::warn!(
                     error = %err,
@@ -617,15 +628,11 @@ fn send_thermal_alerts(
         let alert = match event {
             ThermalEvent::Warn => Alert {
                 title: format!("Temperatura alta ({label})"),
-                message: format!(
-                    "{label} em {temp_text} (aviso a partir de {warn_c:.1}°C)."
-                ),
+                message: format!("{label} em {temp_text} (aviso a partir de {warn_c:.1}°C)."),
             },
             ThermalEvent::Crit => Alert {
                 title: format!("Temperatura crítica ({label})"),
-                message: format!(
-                    "{label} em {temp_text} (crítico a partir de {crit_c:.1}°C)."
-                ),
+                message: format!("{label} em {temp_text} (crítico a partir de {crit_c:.1}°C)."),
             },
             ThermalEvent::Recovered => Alert {
                 title: format!("Temperatura normalizada ({label})"),
@@ -796,11 +803,9 @@ fn process_power_poll(inner: &DaemonInner, runtime: &RuntimeConfig) {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         cursor.last_acked_power_record_id
     };
-    if previous_cursor.is_some_and(|previous| {
-        events
-            .iter()
-            .any(|event| event.record_id <= previous)
-    }) {
+    if previous_cursor
+        .is_some_and(|previous| events.iter().any(|event| event.record_id <= previous))
+    {
         tracing::warn!(
             previous = previous_cursor,
             first = events.first().map(|event| event.record_id),
@@ -889,7 +894,10 @@ struct IpcHandler {
 }
 
 impl RequestHandler for IpcHandler {
-    fn handle(&self, request: IpcRequest) -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>> {
+    fn handle(
+        &self,
+        request: IpcRequest,
+    ) -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>> {
         let inner = Arc::clone(&self.inner);
         let fallback_request = request.clone();
         Box::pin(async move {
@@ -915,9 +923,7 @@ fn handle_request(inner: &DaemonInner, request: IpcRequest) -> IpcResponse {
         } => apply_profile(inner, name, *dry_run, *force).map(Some),
         IpcCommand::RevertProfile => revert_profile(inner).map(Some),
         IpcCommand::ReloadConfig => reload_config(inner).map(Some),
-        IpcCommand::SendTestAlert { message } => {
-            send_test_alert(inner, message.clone()).map(Some)
-        }
+        IpcCommand::SendTestAlert { message } => send_test_alert(inner, message.clone()).map(Some),
         IpcCommand::SessionHello => {
             inner.session.hello();
             Ok(Some(json!({ "ok": true })))
@@ -954,7 +960,11 @@ fn handle_request(inner: &DaemonInner, request: IpcRequest) -> IpcResponse {
                         current.busy = incoming.busy;
                         current.busy_step = incoming.busy_step;
                         current.last_result = incoming.last_result;
+                        if current.active_profile.as_deref() == Some("parsec") {
+                            current.active_profile = None;
+                        }
                         let _ = inner.state_store.save(&current);
+                        sync_profiles_from_store(inner);
                     }
                 }
             }
@@ -979,10 +989,11 @@ fn handle_request(inner: &DaemonInner, request: IpcRequest) -> IpcResponse {
         }
         IpcCommand::GetGameWarnings => get_game_warnings(inner).map(Some),
         IpcCommand::EnsureLogin => ensure_login(inner).map(Some),
-        IpcCommand::SetDiscordMutePaused { paused } => {
-            dispatch_session(inner, SessionJobKind::SetDiscordMutePaused { paused: *paused })
-                .map(Some)
-        }
+        IpcCommand::SetDiscordMutePaused { paused } => dispatch_session(
+            inner,
+            SessionJobKind::SetDiscordMutePaused { paused: *paused },
+        )
+        .map(Some),
         IpcCommand::RecordDiscordMuteKey => {
             dispatch_session(inner, SessionJobKind::RecordDiscordMuteKey).map(Some)
         }
@@ -1007,7 +1018,7 @@ fn get_status(inner: &DaemonInner) -> Result<Value> {
         }
     };
     let telemetry = status.telemetry;
-    let active_profile = manager.active_profile();
+    let active_profile = manager.active_profile().filter(|name| name != "parsec");
     let can_revert = manager.last_snapshot().is_some();
     let uptime_secs = inner.clock.now().as_secs();
     let sink = current_alerts(inner);
@@ -1039,7 +1050,11 @@ fn get_status(inner: &DaemonInner) -> Result<Value> {
 
 fn list_profiles(inner: &DaemonInner) -> Result<Value> {
     let manager = current_profiles(inner);
-    let profiles = manager.list_profiles()?;
+    let profiles: Vec<String> = manager
+        .list_profiles()?
+        .into_iter()
+        .filter(|name| name != "parsec")
+        .collect();
     Ok(json!({ "profiles": profiles }))
 }
 
@@ -1088,8 +1103,11 @@ fn apply_profile(inner: &DaemonInner, name: &str, dry_run: bool, force: bool) ->
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let mut state = inner.state_store.load()?;
-            state.active_profile = Some(name.to_string());
-            inner.state_store.save(&state)?;
+            if name != "parsec" {
+                state.active_profile = Some(name.to_string());
+                inner.state_store.save(&state)?;
+            }
+            sync_profiles_from_store(inner);
         }
         return Ok(json!({
             "profile": name,
@@ -1239,11 +1257,7 @@ fn reload_config(inner: &DaemonInner) -> Result<Value> {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *alerts = new_alerts;
     }
-    let generation = inner
-        .config_tx
-        .borrow()
-        .generation
-        .saturating_add(1);
+    let generation = inner.config_tx.borrow().generation.saturating_add(1);
     inner.config_tx.send_replace(Arc::new(RuntimeConfig {
         config: new_config,
         generation,
@@ -1261,6 +1275,16 @@ fn current_profiles(inner: &DaemonInner) -> Arc<ProfileManager> {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     Arc::clone(&guard)
+}
+
+fn sync_profiles_from_store(inner: &DaemonInner) {
+    let manager = current_profiles(inner);
+    if let Err(err) = manager.reload_from_store() {
+        tracing::warn!(
+            error = %err,
+            "falha ao sincronizar ProfileManager com state.json"
+        );
+    }
 }
 
 #[cfg(all(test, windows))]
