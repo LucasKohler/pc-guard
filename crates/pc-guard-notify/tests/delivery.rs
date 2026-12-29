@@ -2,7 +2,9 @@ mod common;
 
 use std::time::Duration;
 
-use common::{notifier_for, test_alert, test_settings, TestReply, TestResponse, TestTelegramServer};
+use common::{
+    notifier_for, test_alert, test_settings, TestReply, TestResponse, TestTelegramServer,
+};
 use pc_guard_core::ports::AlertSink;
 use pc_guard_notify::{SendOutcome, TelegramCredentials, TelegramNotifier};
 
@@ -11,8 +13,7 @@ const CHAT_ID: &str = "998877";
 
 #[test]
 fn sends_alert_successfully_to_telegram_api() {
-    let server =
-        TestTelegramServer::start(|_, _| TestReply::Respond(TestResponse::ok()));
+    let server = TestTelegramServer::start(|_, _| TestReply::Respond(TestResponse::ok()));
     let dir = tempfile::tempdir().unwrap();
     let queue_path = dir.path().join("alert-queue.json");
     let notifier = notifier_for(
@@ -39,7 +40,10 @@ fn sends_alert_successfully_to_telegram_api() {
     let payload = requests[0].json_body();
     assert_eq!(payload["chat_id"], CHAT_ID);
     let text = payload["text"].as_str().expect("texto da mensagem");
-    assert!(text.contains("Queda de energia"), "texto sem título: {text}");
+    assert!(
+        text.contains("Queda de energia"),
+        "texto sem título: {text}"
+    );
     assert!(
         text.contains("Reinício inesperado detectado"),
         "texto sem mensagem: {text}"
@@ -52,8 +56,7 @@ fn sends_alert_successfully_to_telegram_api() {
 
 #[test]
 fn send_alert_reports_sent_outcome() {
-    let server =
-        TestTelegramServer::start(|_, _| TestReply::Respond(TestResponse::ok()));
+    let server = TestTelegramServer::start(|_, _| TestReply::Respond(TestResponse::ok()));
     let dir = tempfile::tempdir().unwrap();
     let queue_path = dir.path().join("alert-queue.json");
     let settings = test_settings(&server.url(), &queue_path, 0, Duration::ZERO);

@@ -2,9 +2,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{
-    notifier_for, test_alert, LogBuffer, TestReply, TestResponse, TestTelegramServer,
-};
+use common::{notifier_for, test_alert, LogBuffer, TestReply, TestResponse, TestTelegramServer};
 use pc_guard_core::ports::AlertSink;
 
 const SECRET_TOKEN: &str = "987654:SECRET_TOKEN_NAO_PODE_VAZAR_XYZ";

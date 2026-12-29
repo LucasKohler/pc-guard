@@ -34,10 +34,7 @@ impl NotifierSettings {
         }
     }
 
-    pub fn from_telegram_config(
-        config: &TelegramConfig,
-        queue_path: impl Into<PathBuf>,
-    ) -> Self {
+    pub fn from_telegram_config(config: &TelegramConfig, queue_path: impl Into<PathBuf>) -> Self {
         Self {
             api_base_url: DEFAULT_API_BASE_URL.to_string(),
             queue_path: queue_path.into(),
@@ -115,9 +112,7 @@ impl TelegramNotifier {
 
     pub fn send_alert(&self, alert: &Alert) -> Result<SendOutcome, NotifyError> {
         let lock = queue_lock_for(&self.settings.queue_path);
-        let _guard = lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
         let mut queue = crate::queue::load_queue(&self.settings.queue_path)?;
         if !queue.is_empty() {
@@ -155,9 +150,7 @@ impl TelegramNotifier {
 
     pub fn drain_queue(&self) -> Result<DrainReport, NotifyError> {
         let lock = queue_lock_for(&self.settings.queue_path);
-        let _guard = lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut queue = crate::queue::load_queue(&self.settings.queue_path)?;
         let result = self.drain_locked(&mut queue, None)?;
         Ok(DrainReport {

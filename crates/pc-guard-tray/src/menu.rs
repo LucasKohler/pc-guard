@@ -114,13 +114,13 @@ impl NativeTrayMenu {
 
     /// Atualiza o menu existente sem recriar itens fixos nem consumir novos IDs nativos.
     pub fn sync(&mut self, model: &MenuModel) {
-        let _ = self.header_status.set_text(header_line(model, 0));
-        let _ = self.header_temps.set_text(header_line(model, 1));
+        self.header_status.set_text(header_line(model, 0));
+        self.header_temps.set_text(header_line(model, 1));
 
         sync_fixed_entry(&self.revert, &model.revert);
         sync_fixed_entry(&self.reload, &model.reload);
         sync_fixed_entry(&self.open_config, &model.open_config);
-        let _ = self.discord_status.set_text(model.discord_status.as_str());
+        self.discord_status.set_text(model.discord_status.as_str());
         sync_fixed_entry(&self.discord_pause, &model.discord_pause);
         sync_fixed_entry(&self.discord_record, &model.discord_record);
         sync_fixed_entry(&self.quit, &model.quit);
@@ -134,9 +134,9 @@ impl NativeTrayMenu {
 
         if names_match {
             for (item, profile) in self.profile_items.iter().zip(model.profiles.iter()) {
-                let _ = item.set_text(profile.name.as_str());
-                let _ = item.set_enabled(profile.enabled);
-                let _ = item.set_checked(profile.checked);
+                item.set_text(profile.name.as_str());
+                item.set_enabled(profile.enabled);
+                item.set_checked(profile.checked);
             }
         } else {
             self.rebuild_profiles(&model.profiles);
@@ -190,6 +190,6 @@ fn header_line(model: &MenuModel, index: usize) -> &str {
 }
 
 fn sync_fixed_entry(item: &MenuItem, entry: &MenuEntry) {
-    let _ = item.set_text(entry.label);
-    let _ = item.set_enabled(entry.enabled);
+    item.set_text(entry.label);
+    item.set_enabled(entry.enabled);
 }

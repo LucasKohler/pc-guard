@@ -425,28 +425,22 @@ impl Daemon {
         tasks.spawn(parsec_loop(Arc::clone(&inner)));
 
         let mut result: Result<()> = Ok(());
-        loop {
-            tokio::select! {
-                _ = wait_for_shutdown(&mut shutdown_rx) => break,
-                joined = tasks.join_next() => {
-                    match joined {
-                        Some(Ok(Ok(()))) => {
-                            if *shutdown_rx.borrow() {
-                                break;
-                            }
+        tokio::select! {
+            _ = wait_for_shutdown(&mut shutdown_rx) => {}
+            joined = tasks.join_next() => {
+                match joined {
+                    Some(Ok(Ok(()))) => {
+                        if !*shutdown_rx.borrow() {
                             result = Err(anyhow!("tarefa interna do daemon encerrou inesperadamente"));
-                            break;
                         }
-                        Some(Ok(Err(err))) => {
-                            result = Err(err);
-                            break;
-                        }
-                        Some(Err(err)) => {
-                            result = Err(anyhow!("tarefa interna do daemon falhou: {err}"));
-                            break;
-                        }
-                        None => break,
                     }
+                    Some(Ok(Err(err))) => {
+                        result = Err(err);
+                    }
+                    Some(Err(err)) => {
+                        result = Err(anyhow!("tarefa interna do daemon falhou: {err}"));
+                    }
+                    None => {}
                 }
             }
         }
@@ -617,15 +611,11 @@ fn send_thermal_alerts(
         let alert = match event {
             ThermalEvent::Warn => Alert {
                 title: format!("Temperatura alta ({label})"),
-                message: format!(
-                    "{label} em {temp_text} (aviso a partir de {warn_c:.1}°C)."
-                ),
+                message: format!("{label} em {temp_text} (aviso a partir de {warn_c:.1}°C)."),
             },
             ThermalEvent::Crit => Alert {
                 title: format!("Temperatura crítica ({label})"),
-                message: format!(
-                    "{label} em {temp_text} (crítico a partir de {crit_c:.1}°C)."
-                ),
+                message: format!("{label} em {temp_text} (crítico a partir de {crit_c:.1}°C)."),
             },
             ThermalEvent::Recovered => Alert {
                 title: format!("Temperatura normalizada ({label})"),
@@ -796,11 +786,9 @@ fn process_power_poll(inner: &DaemonInner, runtime: &RuntimeConfig) {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         cursor.last_acked_power_record_id
     };
-    if previous_cursor.is_some_and(|previous| {
-        events
-            .iter()
-            .any(|event| event.record_id <= previous)
-    }) {
+    if previous_cursor
+        .is_some_and(|previous| events.iter().any(|event| event.record_id <= previous))
+    {
         tracing::warn!(
             previous = previous_cursor,
             first = events.first().map(|event| event.record_id),
@@ -889,7 +877,10 @@ struct IpcHandler {
 }
 
 impl RequestHandler for IpcHandler {
-    fn handle(&self, request: IpcRequest) -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>> {
+    fn handle(
+        &self,
+        request: IpcRequest,
+    ) -> Pin<Box<dyn Future<Output = IpcResponse> + Send + '_>> {
         let inner = Arc::clone(&self.inner);
         let fallback_request = request.clone();
         Box::pin(async move {
@@ -915,9 +906,7 @@ fn handle_request(inner: &DaemonInner, request: IpcRequest) -> IpcResponse {
         } => apply_profile(inner, name, *dry_run, *force).map(Some),
         IpcCommand::RevertProfile => revert_profile(inner).map(Some),
         IpcCommand::ReloadConfig => reload_config(inner).map(Some),
-        IpcCommand::SendTestAlert { message } => {
-            send_test_alert(inner, message.clone()).map(Some)
-        }
+        IpcCommand::SendTestAlert { message } => send_test_alert(inner, message.clone()).map(Some),
         IpcCommand::SessionHello => {
             inner.session.hello();
             Ok(Some(json!({ "ok": true })))
@@ -979,10 +968,11 @@ fn handle_request(inner: &DaemonInner, request: IpcRequest) -> IpcResponse {
         }
         IpcCommand::GetGameWarnings => get_game_warnings(inner).map(Some),
         IpcCommand::EnsureLogin => ensure_login(inner).map(Some),
-        IpcCommand::SetDiscordMutePaused { paused } => {
-            dispatch_session(inner, SessionJobKind::SetDiscordMutePaused { paused: *paused })
-                .map(Some)
-        }
+        IpcCommand::SetDiscordMutePaused { paused } => dispatch_session(
+            inner,
+            SessionJobKind::SetDiscordMutePaused { paused: *paused },
+        )
+        .map(Some),
         IpcCommand::RecordDiscordMuteKey => {
             dispatch_session(inner, SessionJobKind::RecordDiscordMuteKey).map(Some)
         }
@@ -1239,11 +1229,7 @@ fn reload_config(inner: &DaemonInner) -> Result<Value> {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *alerts = new_alerts;
     }
-    let generation = inner
-        .config_tx
-        .borrow()
-        .generation
-        .saturating_add(1);
+    let generation = inner.config_tx.borrow().generation.saturating_add(1);
     inner.config_tx.send_replace(Arc::new(RuntimeConfig {
         config: new_config,
         generation,

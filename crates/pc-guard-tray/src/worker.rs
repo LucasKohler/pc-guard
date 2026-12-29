@@ -20,14 +20,20 @@ pub struct SessionRuntime {
     mute_vk: u16,
 }
 
-impl SessionRuntime {
-    pub fn new() -> Self {
+impl Default for SessionRuntime {
+    fn default() -> Self {
         Self {
             discord_paused: false,
             discord_holding: false,
             discord_apps: Vec::new(),
             mute_vk: 0x7E,
         }
+    }
+}
+
+impl SessionRuntime {
+    pub fn new() -> Self {
+        Self::default()
     }
 }
 
@@ -48,11 +54,7 @@ pub fn run_session_worker(pipe_name: String, stop: Arc<AtomicBool>) {
     let mut primed_parsec = false;
     let started = Instant::now();
 
-    let _ = send(
-        &mut transport,
-        &mut request_id,
-        IpcCommand::SessionHello,
-    );
+    let _ = send(&mut transport, &mut request_id, IpcCommand::SessionHello);
 
     // Login sweep: só nos primeiros 10 minutos após o boot, espelhando o script original.
     if boot_age_minutes().unwrap_or(99) < 10 {
@@ -122,9 +124,15 @@ pub fn run_session_worker(pipe_name: String, stop: Arc<AtomicBool>) {
                         }
                         if config.discord_mute.enabled
                             && last_mic.elapsed()
-                                >= Duration::from_millis(config.discord_mute.poll_interval_ms.max(50))
+                                >= Duration::from_millis(
+                                    config.discord_mute.poll_interval_ms.max(50),
+                                )
                         {
-                            tick_discord(&config, &mut runtime, last_keys_refresh.elapsed() > Duration::from_secs(30));
+                            tick_discord(
+                                &config,
+                                &mut runtime,
+                                last_keys_refresh.elapsed() > Duration::from_secs(30),
+                            );
                             if last_keys_refresh.elapsed() > Duration::from_secs(30) {
                                 last_keys_refresh = Instant::now();
                             }
@@ -227,11 +235,7 @@ fn report_parsec(
     if !*primed {
         *primed = true;
     }
-    let _ = send(
-        transport,
-        request_id,
-        IpcCommand::ReportParsec { guests },
-    );
+    let _ = send(transport, request_id, IpcCommand::ReportParsec { guests });
 }
 
 #[cfg(windows)]
@@ -271,19 +275,16 @@ fn tick_discord(config: &AppConfig, runtime: &mut SessionRuntime, _refresh: bool
         runtime.discord_apps.clear();
         return;
     }
-    match pc_guard_modes::windows::mic_apps_in_use(&config.discord_mute) {
-        Ok(apps) => {
-            runtime.discord_apps = apps;
-            if !runtime.discord_apps.is_empty() {
-                if !runtime.discord_holding {
-                    let _ = send_key(runtime.mute_vk, true);
-                    runtime.discord_holding = true;
-                }
-            } else {
-                release_mute(runtime);
+    if let Ok(apps) = pc_guard_modes::windows::mic_apps_in_use(&config.discord_mute) {
+        runtime.discord_apps = apps;
+        if !runtime.discord_apps.is_empty() {
+            if !runtime.discord_holding {
+                let _ = send_key(runtime.mute_vk, true);
+                runtime.discord_holding = true;
             }
+        } else {
+            release_mute(runtime);
         }
-        Err(_) => {}
     }
 }
 

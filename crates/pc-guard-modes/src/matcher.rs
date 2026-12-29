@@ -93,9 +93,10 @@ pub fn piece_matches(piece: &PieceConfig, process: &ProcessSnapshot) -> bool {
         }
     }
 
-    if let (Some(pattern), Some(command_line)) =
-        (piece.command_line.as_deref(), process.command_line.as_deref())
-    {
+    if let (Some(pattern), Some(command_line)) = (
+        piece.command_line.as_deref(),
+        process.command_line.as_deref(),
+    ) {
         if !pattern.is_empty() && glob_match(pattern, command_line) {
             return true;
         }
@@ -165,10 +166,7 @@ pub fn piece_pids_excluding_preserved(
     processes: &[ProcessSnapshot],
     self_pid: u32,
 ) -> Vec<u32> {
-    let preserve_self = config
-        .preserve_children_of
-        .iter()
-        .any(|id| id == &piece.id);
+    let preserve_self = config.preserve_children_of.iter().any(|id| id == &piece.id);
     let preserved = if preserve_self {
         HashSet::new()
     } else {

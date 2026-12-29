@@ -212,9 +212,7 @@ fn find_active_profile(value: &Value) -> Option<String> {
     if let Some(name) = profile_in(value) {
         return Some(name);
     }
-    value
-        .get("state")
-        .and_then(profile_in)
+    value.get("state").and_then(profile_in)
 }
 
 fn profile_in(value: &Value) -> Option<String> {
@@ -250,7 +248,10 @@ fn parse_profiles(payload: Option<&Value>) -> Vec<String> {
     };
     let items = match payload {
         Value::Array(items) => Some(items.as_slice()),
-        Value::Object(map) => map.get("profiles").and_then(Value::as_array).map(Vec::as_slice),
+        Value::Object(map) => map
+            .get("profiles")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice),
         _ => None,
     };
     let Some(items) = items else {

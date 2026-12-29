@@ -62,9 +62,7 @@ impl MockNvml {
 
 impl NvmlSource for MockNvml {
     fn gpu_temp_c(&self) -> Result<f32, TelemetryError> {
-        self.result
-            .clone()
-            .map_err(|message| TelemetryError::Nvml(message))
+        self.result.clone().map_err(TelemetryError::Nvml)
     }
 }
 

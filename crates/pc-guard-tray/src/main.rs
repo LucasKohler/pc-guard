@@ -159,7 +159,8 @@ fn run_worker(
                         | MenuAction::RecordDiscordMuteKey
                 );
                 if sends_ipc {
-                    let action = confirm_game_mode_if_needed(&mut controller, &mut transport, action);
+                    let action =
+                        confirm_game_mode_if_needed(&mut controller, &mut transport, action);
                     let Some(action) = action else {
                         continue;
                     };
@@ -235,15 +236,16 @@ fn confirm_game_mode_if_needed(
 #[cfg(windows)]
 fn ask_force_game_mode(warnings: &[String]) -> bool {
     use windows::core::PCWSTR;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
     let text = format!(
         "Atenção:\n- {}\n\nEntrar no modo jogo mesmo assim? Esse trabalho será interrompido.",
         warnings.join("\n- ")
     );
     let wide_text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let wide_title: Vec<u16> = "Modo jogo".encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_title: Vec<u16> = "Modo jogo"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     unsafe {
         MessageBoxW(
             None,

@@ -6,11 +6,7 @@ fn missing_modes_sections_use_kohler_defaults() {
     let mut toml = cfg.to_toml_string().unwrap();
     // Roundtrip already covered elsewhere; aqui garantimos que um TOML antigo
     // sem [modes]/[parsec]/[discord_mute] continua válido.
-    toml = toml
-        .split("[modes]")
-        .next()
-        .unwrap()
-        .to_string();
+    toml = toml.split("[modes]").next().unwrap().to_string();
     let parsed = AppConfig::from_toml_str(&toml).expect("config antiga deve continuar válida");
     assert!(parsed.modes.enabled);
     assert_eq!(parsed.parsec.mode.height, 1080);

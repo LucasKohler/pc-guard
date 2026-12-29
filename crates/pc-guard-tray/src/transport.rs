@@ -92,9 +92,8 @@ impl IpcTransport for PipeTransport {
         };
         let result = {
             let connected = client.as_mut().expect("cliente IPC conectado");
-            runtime.block_on(async {
-                tokio::time::timeout(timeout, connected.request(request)).await
-            })
+            runtime
+                .block_on(async { tokio::time::timeout(timeout, connected.request(request)).await })
         };
 
         match result {

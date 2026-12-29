@@ -99,7 +99,9 @@ fn server_error_keeps_alert_in_persisted_queue_and_drains_after_recovery() {
         "deveria tentar 1 vez + 2 retries antes de enfileirar"
     );
     let queued = persisted_queue(&queue_path);
-    let items = queued.as_array().expect("fila persistida deveria ser array");
+    let items = queued
+        .as_array()
+        .expect("fila persistida deveria ser array");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["title"], "Temperatura alta");
     assert_eq!(items[0]["message"], "CPU em 96 graus");
@@ -116,7 +118,11 @@ fn server_error_keeps_alert_in_persisted_queue_and_drains_after_recovery() {
         }
     );
     let requests = server.requests();
-    assert_eq!(requests.len(), 4, "drenagem deveria enviar o alerta pendente");
+    assert_eq!(
+        requests.len(),
+        4,
+        "drenagem deveria enviar o alerta pendente"
+    );
     let text = requests[3].json_body()["text"]
         .as_str()
         .expect("texto enviado na drenagem")
@@ -175,8 +181,7 @@ fn network_failure_keeps_alert_in_queue_and_drains_when_api_returns() {
         }
     );
     assert_eq!(server.requests().len(), 2);
-    assert!(server.requests()[1]
-        .json_body()["text"]
+    assert!(server.requests()[1].json_body()["text"]
         .as_str()
         .unwrap()
         .contains("Evento 41 detectado"));
@@ -456,7 +461,10 @@ fn first_retryable_failure_persists_alert_before_backoff() {
         1,
         Duration::from_millis(400),
     );
-    let alert = test_alert("Alerta durante backoff", "precisa persistir antes de dormir");
+    let alert = test_alert(
+        "Alerta durante backoff",
+        "precisa persistir antes de dormir",
+    );
     let handle = std::thread::spawn(move || notifier.send_alert(&alert));
 
     let deadline = Instant::now() + Duration::from_millis(300);
@@ -730,12 +738,18 @@ fn two_notifier_instances_share_queue_lock_and_deliver_fifo_without_loss() {
         "alerta da fila não pode duplicar: {texts:?}"
     );
     assert_eq!(
-        texts.iter().filter(|text| text.contains("Alerta A")).count(),
+        texts
+            .iter()
+            .filter(|text| text.contains("Alerta A"))
+            .count(),
         1,
         "Alerta A não pode sumir nem duplicar: {texts:?}"
     );
     assert_eq!(
-        texts.iter().filter(|text| text.contains("Alerta B")).count(),
+        texts
+            .iter()
+            .filter(|text| text.contains("Alerta B"))
+            .count(),
         1,
         "Alerta B não pode sumir nem duplicar: {texts:?}"
     );

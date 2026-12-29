@@ -171,10 +171,8 @@ mod tests {
         let mut config = AppConfig::default_starter();
         config.telegram.enabled = true;
         // Nomes improváveis de existir no ambiente e arquivo de segredos vazio.
-        config.telegram.bot_token_env =
-            "PC_GUARD_TEST_TELEGRAM_TOKEN_AUSENTE_7F3A".to_string();
-        config.telegram.chat_id_env =
-            "PC_GUARD_TEST_TELEGRAM_CHAT_ID_AUSENTE_7F3A".to_string();
+        config.telegram.bot_token_env = "PC_GUARD_TEST_TELEGRAM_TOKEN_AUSENTE_7F3A".to_string();
+        config.telegram.chat_id_env = "PC_GUARD_TEST_TELEGRAM_CHAT_ID_AUSENTE_7F3A".to_string();
         config.telegram.secrets_file = String::new();
         config
     }

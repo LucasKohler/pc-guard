@@ -176,9 +176,7 @@ pub enum CliError {
 
 impl Cli {
     pub fn config_path(&self) -> PathBuf {
-        self.config
-            .clone()
-            .unwrap_or_else(default_config_path)
+        self.config.clone().unwrap_or_else(default_config_path)
     }
 }
 
@@ -251,9 +249,7 @@ pub async fn run_async(cli: Cli) -> Result<(), CliError> {
             }
         },
         Command::Config { action } => match action {
-            ConfigAction::Init { force } => {
-                handle_config_init(config.as_deref(), force)
-            }
+            ConfigAction::Init { force } => handle_config_init(config.as_deref(), force),
             ConfigAction::Validate => handle_config_validate(config.as_deref()),
             ConfigAction::Reload => {
                 if let Some(path) = config.as_deref() {
@@ -395,7 +391,10 @@ fn write_config_atomic_replace(path: &Path, content: &str) -> Result<(), CliErro
     Ok(())
 }
 
-fn create_unique_temp_file(parent: &Path, file_name: &str) -> Result<(fs::File, PathBuf), CliError> {
+fn create_unique_temp_file(
+    parent: &Path,
+    file_name: &str,
+) -> Result<(fs::File, PathBuf), CliError> {
     for _ in 0..32 {
         let unique = TEMP_FILE_COUNTER.fetch_add(1, Ordering::SeqCst);
         let temp_path = parent.join(format!(
@@ -622,9 +621,7 @@ fn handle_service(action: ServiceAction) -> Result<(), CliError> {
                             std::time::Instant::now() + std::time::Duration::from_secs(5);
                         loop {
                             match service.query_status() {
-                                Ok(current)
-                                    if current.current_state == ServiceState::Stopped =>
-                                {
+                                Ok(current) if current.current_state == ServiceState::Stopped => {
                                     break;
                                 }
                                 Ok(_) if std::time::Instant::now() >= deadline => {
@@ -674,12 +671,13 @@ fn handle_service(action: ServiceAction) -> Result<(), CliError> {
             Ok(())
         }
         ServiceAction::Status => {
-            let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-                .map_err(|err| {
-                    CliError::Service(format!(
-                        "não foi possível abrir o gerenciador de serviços do Windows: {err}"
-                    ))
-                })?;
+            let manager =
+                ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+                    .map_err(|err| {
+                        CliError::Service(format!(
+                            "não foi possível abrir o gerenciador de serviços do Windows: {err}"
+                        ))
+                    })?;
             let service = manager
                 .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
                 .map_err(|err| {
@@ -711,9 +709,9 @@ fn default_service_binary() -> Result<PathBuf, CliError> {
             "não foi possível localizar o executável atual: {err}"
         ))
     })?;
-    let dir = exe.parent().ok_or_else(|| {
-        CliError::Service("executável atual sem diretório pai".to_string())
-    })?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| CliError::Service("executável atual sem diretório pai".to_string()))?;
     Ok(dir.join("pc-guard-daemon.exe"))
 }
 
@@ -783,8 +781,7 @@ fn remove_tray_autostart_entries() {
         );
     }
     paths.push(
-        program_data_dir()
-            .join(r"Microsoft\Windows\Start Menu\Programs\Startup\pc-guard-tray.lnk"),
+        program_data_dir().join(r"Microsoft\Windows\Start Menu\Programs\Startup\pc-guard-tray.lnk"),
     );
 
     for path in paths {

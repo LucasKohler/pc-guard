@@ -27,7 +27,10 @@ fn proc(
 
 #[test]
 fn glob_and_piece_matching_respects_path_except_and_command_line() {
-    assert!(glob_match("*qmd*mcp --http*", r#"C:\qmd\qmd.exe mcp --http"#));
+    assert!(glob_match(
+        "*qmd*mcp --http*",
+        r#"C:\qmd\qmd.exe mcp --http"#
+    ));
     assert!(!glob_match("*qmd*mcp --http*", "other"));
 
     let piece = PieceConfig {
@@ -40,7 +43,10 @@ fn glob_and_piece_matching_respects_path_except_and_command_line() {
         launch_only: false,
         close_last: false,
         processes: vec![],
-        path_contains: vec![r"\AppData\Local\Programs\OpenAI\Codex\".into(), r"\.codex\".into()],
+        path_contains: vec![
+            r"\AppData\Local\Programs\OpenAI\Codex\".into(),
+            r"\.codex\".into(),
+        ],
         path_except: vec![r"\extension-host\".into()],
         command_line: None,
         aumid: None,

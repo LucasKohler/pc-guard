@@ -10,6 +10,4 @@ pub use error::ProfilesError;
 pub use manager::ProfileManager;
 pub use types::{DisplayMode, SnapshotDetails, NO_ACTIVE_PROFILE};
 #[cfg(windows)]
-pub use windows::{
-    WindowsDisplayBackend, WindowsPowerBackend, WindowsProcessBackend,
-};
+pub use windows::{WindowsDisplayBackend, WindowsPowerBackend, WindowsProcessBackend};

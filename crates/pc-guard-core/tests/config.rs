@@ -175,24 +175,24 @@ fn rejects_blank_power_plan_and_empty_display_device() {
     );
 
     let mut cfg = AppConfig::default_starter();
-    cfg.profiles.get_mut("trabalho").unwrap().displays.push(
-        pc_guard_core::config::DisplayTarget {
+    cfg.profiles
+        .get_mut("trabalho")
+        .unwrap()
+        .displays
+        .push(pc_guard_core::config::DisplayTarget {
             name: "Principal".into(),
             device: "  ".into(),
             width: 1920,
             height: 1080,
             refresh_hz: 60,
-        },
-    );
+        });
     assert!(
         matches!(cfg.validate(), Err(ConfigError::InvalidValue(_))),
         "display.device vazio deve ser rejeitado"
     );
 
-    let toml = toml_with_refresh("2").replace(
-        "device = \"\\\\\\\\.\\\\DISPLAY1\"",
-        "device = \"\"",
-    );
+    let toml =
+        toml_with_refresh("2").replace("device = \"\\\\\\\\.\\\\DISPLAY1\"", "device = \"\"");
     let err = AppConfig::from_toml_str(&toml).expect_err("device vazio no TOML deve falhar");
     assert!(
         matches!(err, ConfigError::InvalidValue(_)),
@@ -226,8 +226,5 @@ fn rejects_invalid_refresh_hz_values_in_toml() {
 fn rejects_malformed_toml() {
     let err = AppConfig::from_toml_str("[general\nlog_level = 'info'")
         .expect_err("TOML malformado deve falhar");
-    assert!(
-        matches!(err, ConfigError::InvalidToml(_)),
-        "erro: {err:?}"
-    );
+    assert!(matches!(err, ConfigError::InvalidToml(_)), "erro: {err:?}");
 }

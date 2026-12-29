@@ -7,9 +7,8 @@ use pc_guard_ipc::{
 use serde_json::json;
 use tokio::io::{AsyncWriteExt, BufReader};
 
-fn handler() -> FnHandler<
-    impl Fn(IpcRequest) -> std::future::Ready<IpcResponse> + Send + Sync + 'static,
-> {
+fn handler(
+) -> FnHandler<impl Fn(IpcRequest) -> std::future::Ready<IpcResponse> + Send + Sync + 'static> {
     FnHandler::new(|request: IpcRequest| {
         let payload = match &request.command {
             IpcCommand::GetStatus => Some(json!({"status": "ok"})),
@@ -56,7 +55,10 @@ async fn roundtrip_ndjson_over_duplex() {
     .expect("timeout")
     .expect("resposta");
     assert!(second.ok);
-    assert_eq!(second.payload, Some(json!({"profile": "jogo", "dry_run": true})));
+    assert_eq!(
+        second.payload,
+        Some(json!({"profile": "jogo", "dry_run": true}))
+    );
 
     drop(client);
     let server_result = tokio::time::timeout(Duration::from_secs(5), server)
@@ -125,7 +127,10 @@ async fn malformed_json_and_unknown_command_do_not_kill_server() {
     .expect("deve haver resposta");
     assert!(response.ok);
     assert_eq!(response.id, "ok-1");
-    assert_eq!(response.payload, Some(json!({"profiles": ["trabalho", "jogo"]})));
+    assert_eq!(
+        response.payload,
+        Some(json!({"profiles": ["trabalho", "jogo"]}))
+    );
 
     drop(write_half);
     drop(reader);
@@ -204,7 +209,10 @@ async fn invalid_utf8_returns_structured_error_and_keeps_connection_alive() {
     raw.extend_from_slice(&[0xFF, 0xFE]);
     raw.extend_from_slice(br#""}}"#);
     raw.push(b'\n');
-    write_half.write_all(&raw).await.expect("escrever UTF-8 inválido");
+    write_half
+        .write_all(&raw)
+        .await
+        .expect("escrever UTF-8 inválido");
     write_half.flush().await.expect("flush");
 
     let error_response: IpcResponse = tokio::time::timeout(

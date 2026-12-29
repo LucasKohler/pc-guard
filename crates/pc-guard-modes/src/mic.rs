@@ -20,7 +20,11 @@ pub struct MicKeyState {
 pub fn match_mic_apps(apps: &[DiscordMuteApp], keys: &[(String, bool)]) -> Vec<MicAppMatch> {
     let compiled: Vec<(String, Regex)> = apps
         .iter()
-        .filter_map(|app| Regex::new(&app.pattern).ok().map(|regex| (app.name.clone(), regex)))
+        .filter_map(|app| {
+            Regex::new(&app.pattern)
+                .ok()
+                .map(|regex| (app.name.clone(), regex))
+        })
         .collect();
     let mut matches = Vec::new();
     for (key_name, packaged) in keys {
@@ -67,7 +71,10 @@ pub fn evaluate_mic_usage(
 ) -> Vec<String> {
     let mut names = Vec::new();
     for matched in matches {
-        let Some(state) = states.iter().find(|state| state.key_name == matched.key_name) else {
+        let Some(state) = states
+            .iter()
+            .find(|state| state.key_name == matched.key_name)
+        else {
             continue;
         };
         let token = if matched.packaged {
@@ -79,7 +86,8 @@ pub fn evaluate_mic_usage(
             path.to_ascii_lowercase()
                 .contains(&token.to_ascii_lowercase())
         });
-        if mic_in_use(state, boot_filetime, app_open) && !names.iter().any(|name| name == &matched.name)
+        if mic_in_use(state, boot_filetime, app_open)
+            && !names.iter().any(|name| name == &matched.name)
         {
             names.push(matched.name.clone());
         }

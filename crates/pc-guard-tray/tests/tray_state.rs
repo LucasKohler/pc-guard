@@ -26,12 +26,7 @@ impl FakeService {
     fn commands(&self) -> Vec<IpcCommand> {
         self.received
             .iter()
-            .filter(|command| {
-                !matches!(
-                    command,
-                    IpcCommand::GetStatus | IpcCommand::ListProfiles
-                )
-            })
+            .filter(|command| !matches!(command, IpcCommand::GetStatus | IpcCommand::ListProfiles))
             .cloned()
             .collect()
     }
@@ -78,7 +73,10 @@ fn tooltip_em_estado_ok_mostra_saude_temperaturas_e_perfil_ativo() {
     assert!(tooltip.contains("OK"), "tooltip sem saúde OK: {tooltip:?}");
     assert!(tooltip.contains("62.5°C"), "tooltip sem CPU: {tooltip:?}");
     assert!(tooltip.contains("55.0°C"), "tooltip sem GPU: {tooltip:?}");
-    assert!(tooltip.contains("trabalho"), "tooltip sem perfil: {tooltip:?}");
+    assert!(
+        tooltip.contains("trabalho"),
+        "tooltip sem perfil: {tooltip:?}"
+    );
 }
 
 #[test]
@@ -89,10 +87,16 @@ fn tooltip_em_estado_alerta_mostra_alerta() {
     assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
 
     let tooltip = tray.view().tooltip;
-    assert!(tooltip.contains("Alerta"), "tooltip sem saúde Alerta: {tooltip:?}");
+    assert!(
+        tooltip.contains("Alerta"),
+        "tooltip sem saúde Alerta: {tooltip:?}"
+    );
     assert!(tooltip.contains("85.0°C"), "tooltip sem CPU: {tooltip:?}");
     assert!(tooltip.contains("jogo"), "tooltip sem perfil: {tooltip:?}");
-    assert!(!tooltip.contains("— OK"), "alerta não pode aparecer como OK: {tooltip:?}");
+    assert!(
+        !tooltip.contains("— OK"),
+        "alerta não pode aparecer como OK: {tooltip:?}"
+    );
 }
 
 #[test]
@@ -125,7 +129,11 @@ fn menu_perfis_marca_ativo_e_atualiza_quando_lista_ou_ativo_mudam() {
 
     assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
     let menu = tray.view().menu;
-    let names: Vec<&str> = menu.profiles.iter().map(|item| item.name.as_str()).collect();
+    let names: Vec<&str> = menu
+        .profiles
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
     assert_eq!(names, vec!["dev-pessoal", "jogo", "trabalho"]);
     let checked: Vec<&str> = menu
         .profiles
@@ -145,7 +153,11 @@ fn menu_perfis_marca_ativo_e_atualiza_quando_lista_ou_ativo_mudam() {
     assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
 
     let menu = tray.view().menu;
-    let names: Vec<&str> = menu.profiles.iter().map(|item| item.name.as_str()).collect();
+    let names: Vec<&str> = menu
+        .profiles
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
     assert_eq!(names, vec!["dev-pessoal", "parsec", "trabalho"]);
     let checked: Vec<&str> = menu
         .profiles
@@ -222,11 +234,17 @@ fn clicar_em_recarregar_config_dispara_reload_config() {
 #[test]
 fn clicar_em_reverter_perfil_dispara_revert_profile() {
     let mut tray = TrayController::new();
-    let mut service = FakeService::new(status("ok", 50.0, 45.0, Some("jogo")), &["jogo", "trabalho"]);
+    let mut service = FakeService::new(
+        status("ok", 50.0, 45.0, Some("jogo")),
+        &["jogo", "trabalho"],
+    );
     assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
 
     let menu = tray.view().menu;
-    assert!(menu.revert.enabled, "reverter deve estar habilitado com perfil ativo");
+    assert!(
+        menu.revert.enabled,
+        "reverter deve estar habilitado com perfil ativo"
+    );
     let outcome = tray
         .click(&mut service, menu.revert.id)
         .expect("ação de menu");
@@ -263,9 +281,18 @@ fn servico_offline_vira_desconectado_e_reconecta_sozinho_sem_erro_fatal() {
     service.online = true;
     assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
     let tooltip = tray.view().tooltip;
-    assert!(tooltip.contains("OK"), "tooltip após reconexão: {tooltip:?}");
-    assert!(tooltip.contains("62.5°C"), "tooltip após reconexão: {tooltip:?}");
-    assert!(tooltip.contains("trabalho"), "tooltip após reconexão: {tooltip:?}");
+    assert!(
+        tooltip.contains("OK"),
+        "tooltip após reconexão: {tooltip:?}"
+    );
+    assert!(
+        tooltip.contains("62.5°C"),
+        "tooltip após reconexão: {tooltip:?}"
+    );
+    assert!(
+        tooltip.contains("trabalho"),
+        "tooltip após reconexão: {tooltip:?}"
+    );
     let menu = tray.view().menu;
     assert!(menu.reload.enabled);
     let checked: Vec<&str> = menu
@@ -280,16 +307,23 @@ fn servico_offline_vira_desconectado_e_reconecta_sozinho_sem_erro_fatal() {
 #[test]
 fn perfis_com_espaco_preservam_ids_distintos_e_clique_seleciona_nome_exato() {
     let mut tray = TrayController::new();
-    let mut service = FakeService::new(
-        status("ok", 50.0, 45.0, Some("jogo ")),
-        &["jogo", "jogo "],
-    );
+    let mut service = FakeService::new(status("ok", 50.0, 45.0, Some("jogo ")), &["jogo", "jogo "]);
     assert_eq!(tray.poll(&mut service), PollOutcome::Refreshed);
 
     let view = tray.view();
-    let names: Vec<&str> = view.menu.profiles.iter().map(|item| item.name.as_str()).collect();
+    let names: Vec<&str> = view
+        .menu
+        .profiles
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
     assert_eq!(names, vec!["jogo", "jogo "]);
-    let ids: Vec<&str> = view.menu.profiles.iter().map(|item| item.id.as_str()).collect();
+    let ids: Vec<&str> = view
+        .menu
+        .profiles
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
     assert_eq!(ids, vec!["profile:jogo", "profile:jogo "]);
     let checked: Vec<&str> = view
         .menu
@@ -358,8 +392,14 @@ fn get_status_sem_payload_transita_para_desconectado_com_acoes_desabilitadas() {
         "tooltip deveria indicar desconectado: {:?}",
         view.tooltip
     );
-    assert!(!view.menu.reload.enabled, "recarregar deveria estar desabilitado");
-    assert!(!view.menu.revert.enabled, "reverter deveria estar desabilitado");
+    assert!(
+        !view.menu.reload.enabled,
+        "recarregar deveria estar desabilitado"
+    );
+    assert!(
+        !view.menu.revert.enabled,
+        "reverter deveria estar desabilitado"
+    );
     assert_eq!(view.menu.profiles.len(), 2);
     assert!(view.menu.profiles.iter().all(|item| !item.enabled));
     assert_eq!(service.received, vec![IpcCommand::GetStatus]);
@@ -384,8 +424,14 @@ fn get_status_sem_campo_de_saude_transita_para_desconectado_com_acoes_desabilita
         "tooltip deveria indicar desconectado: {:?}",
         view.tooltip
     );
-    assert!(!view.menu.reload.enabled, "recarregar deveria estar desabilitado");
-    assert!(!view.menu.revert.enabled, "reverter deveria estar desabilitado");
+    assert!(
+        !view.menu.reload.enabled,
+        "recarregar deveria estar desabilitado"
+    );
+    assert!(
+        !view.menu.revert.enabled,
+        "reverter deveria estar desabilitado"
+    );
     assert_eq!(view.menu.profiles.len(), 2);
     assert!(view.menu.profiles.iter().all(|item| !item.enabled));
     assert_eq!(service.received, vec![IpcCommand::GetStatus]);

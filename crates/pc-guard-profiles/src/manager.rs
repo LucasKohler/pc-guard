@@ -289,14 +289,14 @@ impl ProfileManager {
             }
         }
         for app in &profile.launch_apps {
-            if app.executable.contains('/') || app.executable.contains('\\') {
-                if !Path::new(&app.executable).is_file() {
-                    return Err(ProfilesError::MissingExecutable {
-                        name: app.name.clone(),
-                        path: app.executable.clone(),
-                    }
-                    .into());
+            if (app.executable.contains('/') || app.executable.contains('\\'))
+                && !Path::new(&app.executable).is_file()
+            {
+                return Err(ProfilesError::MissingExecutable {
+                    name: app.name.clone(),
+                    path: app.executable.clone(),
                 }
+                .into());
             }
         }
         Ok(())
@@ -306,10 +306,7 @@ impl ProfileManager {
         let mut modes = Vec::with_capacity(targets.len());
         for target in targets {
             let available = self.display.list_modes(&target.device).with_context(|| {
-                format!(
-                    "falha ao consultar modos suportados de '{}'",
-                    target.device
-                )
+                format!("falha ao consultar modos suportados de '{}'", target.device)
             })?;
             let mode = DisplayMode {
                 device: target.device.clone(),

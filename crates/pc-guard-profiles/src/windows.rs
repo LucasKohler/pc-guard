@@ -9,9 +9,9 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
     ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_UPDATEREGISTRY,
-    DEVMODEW, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_MIRRORING_DRIVER, DISPLAY_DEVICEW,
-    DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
-    ENUM_DISPLAY_SETTINGS_MODE,
+    DEVMODEW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_MIRRORING_DRIVER,
+    DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH,
+    ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_MODE,
 };
 
 use crate::backend::{DisplayBackend, PowerBackend, ProcessBackend};
@@ -109,10 +109,9 @@ impl WindowsPowerBackend {
             return Ok(guid.clone());
         }
         if let Some(group) = plan_alias_group(requested) {
-            if let Some((guid, _)) = plans
-                .iter()
-                .find(|(_, name)| plan_alias_group(name).is_some_and(|candidate| candidate == group))
-            {
+            if let Some((guid, _)) = plans.iter().find(|(_, name)| {
+                plan_alias_group(name).is_some_and(|candidate| candidate == group)
+            }) {
                 return Ok(guid.clone());
             }
         }
@@ -141,13 +140,10 @@ fn plan_alias_group(name: &str) -> Option<&'static str> {
     let normalized = name.trim().to_lowercase();
     match normalized.as_str() {
         "equilibrado" | "balanced" | "scheme_balanced" => Some("balanced"),
-        "alto desempenho"
-        | "high performance"
-        | "high_performance"
-        | "scheme_min" => Some("high-performance"),
-        "economia de energia" | "power saver" | "power_saver" | "scheme_max" => {
-            Some("power-saver")
+        "alto desempenho" | "high performance" | "high_performance" | "scheme_min" => {
+            Some("high-performance")
         }
+        "economia de energia" | "power saver" | "power_saver" | "scheme_max" => Some("power-saver"),
         _ => None,
     }
 }
@@ -185,9 +181,7 @@ impl WindowsDisplayBackend {
                 cb: size_of::<DISPLAY_DEVICEW>() as u32,
                 ..Default::default()
             };
-            let ok = unsafe {
-                EnumDisplayDevicesW(None, index, &mut device, 0).as_bool()
-            };
+            let ok = unsafe { EnumDisplayDevicesW(None, index, &mut device, 0).as_bool() };
             if !ok {
                 break;
             }
@@ -401,12 +395,7 @@ impl ProcessBackend for WindowsProcessBackend {
         Command::new(&app.executable)
             .args(&app.args)
             .spawn()
-            .with_context(|| {
-                format!(
-                    "falha ao iniciar app '{}' ({})",
-                    app.name, app.executable
-                )
-            })?;
+            .with_context(|| format!("falha ao iniciar app '{}' ({})", app.name, app.executable))?;
         Ok(())
     }
 }
@@ -463,8 +452,14 @@ mod tests {
 
     #[test]
     fn plan_alias_group_accepts_underscore_aliases() {
-        assert_eq!(plan_alias_group("high_performance"), Some("high-performance"));
+        assert_eq!(
+            plan_alias_group("high_performance"),
+            Some("high-performance")
+        );
         assert_eq!(plan_alias_group("power_saver"), Some("power-saver"));
-        assert_eq!(plan_alias_group("High_Performance"), Some("high-performance"));
+        assert_eq!(
+            plan_alias_group("High_Performance"),
+            Some("high-performance")
+        );
     }
 }

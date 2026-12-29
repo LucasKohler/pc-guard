@@ -429,19 +429,17 @@ impl DisplayBackend for MockDisplay {
     }
 
     fn current_modes(&self) -> anyhow::Result<Vec<DisplayMode>> {
-        let mut modes: Vec<DisplayMode> = self
-            .current
-            .lock()
-            .unwrap()
-            .values()
-            .cloned()
-            .collect();
+        let mut modes: Vec<DisplayMode> = self.current.lock().unwrap().values().cloned().collect();
         modes.sort_by(|a, b| a.device.cmp(&b.device));
         Ok(modes)
     }
 
     fn apply_mode(&self, mode: &DisplayMode) -> anyhow::Result<()> {
-        let available = self.supported.get(&mode.device).cloned().unwrap_or_default();
+        let available = self
+            .supported
+            .get(&mode.device)
+            .cloned()
+            .unwrap_or_default();
         if !available.iter().any(|candidate| {
             candidate.width == mode.width
                 && candidate.height == mode.height
@@ -490,10 +488,7 @@ impl ProcessBackend for MockProcess {
     }
 
     fn launch_app(&self, app: &AppLaunch) -> anyhow::Result<()> {
-        self.launched
-            .lock()
-            .unwrap()
-            .push(app.executable.clone());
+        self.launched.lock().unwrap().push(app.executable.clone());
         Ok(())
     }
 }
@@ -630,25 +625,15 @@ async fn connect_pipe(pipe: &str) -> IpcClient<NamedPipeClient> {
 
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-async fn send_command(
-    client: &mut IpcClient<NamedPipeClient>,
-    command: IpcCommand,
-) -> IpcResponse {
-    let id = format!(
-        "test-{}",
-        REQUEST_COUNTER.fetch_add(1, Ordering::SeqCst)
-    );
+async fn send_command(client: &mut IpcClient<NamedPipeClient>, command: IpcCommand) -> IpcResponse {
+    let id = format!("test-{}", REQUEST_COUNTER.fetch_add(1, Ordering::SeqCst));
     client
         .request(IpcRequest::new(id, command))
         .await
         .expect("requisição IPC deve obter resposta")
 }
 
-async fn wait_for_alerts(
-    sink: &RecordingAlerts,
-    expected: usize,
-    timeout: Duration,
-) -> Vec<Alert> {
+async fn wait_for_alerts(sink: &RecordingAlerts, expected: usize, timeout: Duration) -> Vec<Alert> {
     let deadline = Instant::now() + timeout;
     loop {
         let current = sink.snapshot();
@@ -728,11 +713,8 @@ async fn daemon_starts_serves_and_shuts_down_cleanly() {
 
     running.stop().await.expect("shutdown deve ser limpo");
 
-    let after_shutdown = tokio::time::timeout(
-        Duration::from_secs(2),
-        connect_named_pipe(&pipe),
-    )
-    .await;
+    let after_shutdown =
+        tokio::time::timeout(Duration::from_secs(2), connect_named_pipe(&pipe)).await;
     match after_shutdown {
         Ok(Err(_)) => {}
         Ok(Ok(_)) => panic!("Named Pipe ainda aceitou conexão após o shutdown"),
@@ -758,7 +740,11 @@ async fn power_events_41_and_6008_trigger_alerts_and_persist_cursor() {
 
     let running = RunningDaemon::start(&cfg, deps).await;
     let received = wait_for_alerts(&alerts, 2, Duration::from_secs(5)).await;
-    assert_eq!(received.len(), 2, "cada evento deve gerar um alerta: {received:?}");
+    assert_eq!(
+        received.len(),
+        2,
+        "cada evento deve gerar um alerta: {received:?}"
+    );
 
     let combined: String = received
         .iter()
@@ -852,9 +838,7 @@ async fn thermal_cycle_alerts_with_hysteresis() {
     let warn = &final_alerts[0];
     let warn_text = format!("{} {}", warn.title, warn.message);
     assert!(
-        warn_text.contains("CPU")
-            && warn_text.contains("alta")
-            && warn_text.contains("85"),
+        warn_text.contains("CPU") && warn_text.contains("alta") && warn_text.contains("85"),
         "primeiro alerta deve ser aviso de CPU a 85°C: {warn_text}"
     );
     let recovered = &final_alerts[1];
@@ -904,7 +888,11 @@ async fn ipc_get_status_reports_health_and_temperatures() {
         "uptime_secs deve existir: {payload}"
     );
     assert_eq!(payload["pending_alerts"], 0, "fila vazia: {payload}");
-    assert_eq!(payload["degraded_sources"], serde_json::json!([]), "sem degradação: {payload}");
+    assert_eq!(
+        payload["degraded_sources"],
+        serde_json::json!([]),
+        "sem degradação: {payload}"
+    );
 
     running.stop().await.expect("shutdown limpo");
 }
@@ -934,7 +922,10 @@ async fn ipc_apply_and_revert_profile_drive_real_manager_and_state() {
         },
     )
     .await;
-    assert!(response.ok, "ApplyProfile deveria responder ok: {response:?}");
+    assert!(
+        response.ok,
+        "ApplyProfile deveria responder ok: {response:?}"
+    );
     let payload = response.payload.expect("ApplyProfile deve ter payload");
     assert_eq!(payload["profile"], "jogo", "{payload}");
     assert_eq!(payload["dry_run"], false, "{payload}");
@@ -1207,8 +1198,7 @@ async fn cursor_de_energia_em_memoria_evita_realerta_e_persiste_apos_falha_trans
         ..State::default()
     };
 
-    let running =
-        RunningDaemon::start_with_state(&cfg, deps, initial_state, true).await;
+    let running = RunningDaemon::start_with_state(&cfg, deps, initial_state, true).await;
     let state_path = state_path_for(&running.config_path);
 
     wait_until(
@@ -1276,8 +1266,7 @@ async fn renumeracao_do_canal_reinicia_cursor_e_entrega_eventos_novos() {
         ..State::default()
     };
 
-    let running =
-        RunningDaemon::start_with_state(&cfg, deps, initial_state, false).await;
+    let running = RunningDaemon::start_with_state(&cfg, deps, initial_state, false).await;
     let state_path = state_path_for(&running.config_path);
 
     wait_until(
@@ -1441,7 +1430,9 @@ async fn ipc_get_status_inclui_uptime_fila_pendente_e_fontes_degradadas() {
         .expect("degraded_sources deve ser lista");
     let texts: Vec<&str> = degraded.iter().filter_map(|value| value.as_str()).collect();
     assert!(
-        texts.iter().any(|text| text.contains("LHM offline no teste")),
+        texts
+            .iter()
+            .any(|text| text.contains("LHM offline no teste")),
         "erro de telemetria deve aparecer em degraded_sources: {texts:?}"
     );
     assert!(

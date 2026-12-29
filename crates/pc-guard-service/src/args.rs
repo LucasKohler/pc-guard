@@ -7,9 +7,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 
 use crate::daemon::DaemonOptions;
-use crate::paths::{
-    default_allowed_user_sid, default_config_path, default_pipe_name,
-};
+use crate::paths::{default_allowed_user_sid, default_config_path, default_pipe_name};
 
 #[derive(Debug, Parser, PartialEq, Eq)]
 #[command(
@@ -110,17 +108,13 @@ pub fn service_options_from_arguments(arguments: &[OsString]) -> Result<DaemonOp
 }
 
 #[cfg(windows)]
-fn service_options_with_base(
-    arguments: &[OsString],
-    base: DaemonOptions,
-) -> Result<DaemonOptions> {
+fn service_options_with_base(arguments: &[OsString], base: DaemonOptions) -> Result<DaemonOptions> {
     let parse_args: Vec<OsString> = if arguments.is_empty() {
         vec![OsString::from("pc-guard-daemon")]
     } else {
         arguments.to_vec()
     };
-    let parsed =
-        try_parse_args(parse_args).context("argumentos de inicialização do serviço")?;
+    let parsed = try_parse_args(parse_args).context("argumentos de inicialização do serviço")?;
 
     let mut options = base;
     if let Some(config) = parsed.config {

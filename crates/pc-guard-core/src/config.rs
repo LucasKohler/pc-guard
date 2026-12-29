@@ -136,8 +136,9 @@ impl AppConfig {
         profiles.insert(
             "parsec".to_string(),
             ProfileConfig {
-                description: "Modo Parsec: Full HD 60 Hz no monitor principal, sem gravar no registro"
-                    .to_string(),
+                description:
+                    "Modo Parsec: Full HD 60 Hz no monitor principal, sem gravar no registro"
+                        .to_string(),
                 power_plan: None,
                 displays: vec![],
                 launch_apps: vec![],

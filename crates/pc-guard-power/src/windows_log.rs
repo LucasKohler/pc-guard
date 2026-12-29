@@ -115,29 +115,6 @@ fn query_channel(channel: &str, query: &str) -> Result<Vec<String>> {
     Ok(documents)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn xpath_associa_event_ids_aos_provedores_esperados() {
-        let xpath = build_xpath(&POWER_EVENT_IDS).unwrap();
-
-        assert!(
-            xpath.contains("(Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41)"),
-            "xpath sem o provedor do evento 41: {xpath}"
-        );
-        assert!(
-            xpath.contains("(Provider[@Name='EventLog'] and EventID=6008)"),
-            "xpath sem o provedor do evento 6008: {xpath}"
-        );
-        assert_eq!(build_xpath(&[]), None);
-        let custom = build_xpath(&[999]).unwrap();
-        assert!(custom.contains("EventID=999"));
-        assert!(!custom.contains("Provider"));
-    }
-}
-
 fn render_event_xml(event: EVT_HANDLE) -> Result<String> {
     let mut buffer: Vec<u16> = Vec::new();
     let mut properties = 0u32;
@@ -174,5 +151,28 @@ fn render_event_xml(event: EVT_HANDLE) -> Result<String> {
                 return Err(error).context("falha ao renderizar evento do log do Windows");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xpath_associa_event_ids_aos_provedores_esperados() {
+        let xpath = build_xpath(&POWER_EVENT_IDS).unwrap();
+
+        assert!(
+            xpath.contains("(Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41)"),
+            "xpath sem o provedor do evento 41: {xpath}"
+        );
+        assert!(
+            xpath.contains("(Provider[@Name='EventLog'] and EventID=6008)"),
+            "xpath sem o provedor do evento 6008: {xpath}"
+        );
+        assert_eq!(build_xpath(&[]), None);
+        let custom = build_xpath(&[999]).unwrap();
+        assert!(custom.contains("EventID=999"));
+        assert!(!custom.contains("Provider"));
     }
 }

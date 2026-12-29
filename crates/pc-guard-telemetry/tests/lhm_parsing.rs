@@ -7,7 +7,8 @@ use pc_guard_telemetry::{
 #[test]
 fn parses_cpu_and_gpu_temperatures_and_fan_rpms_from_lhm_fixture() {
     let raw = include_str!("fixtures/lhm_data.json");
-    let readings = parse_lhm_json(raw).expect("fixture JSON do LibreHardwareMonitor deve ser aceita");
+    let readings =
+        parse_lhm_json(raw).expect("fixture JSON do LibreHardwareMonitor deve ser aceita");
 
     assert_eq!(readings.cpu_temp_c, Some(64.5));
     assert_eq!(readings.gpu_temp_c, Some(58.5));
@@ -64,7 +65,8 @@ fn rejects_lhm_payload_without_lhm_structure() {
 #[test]
 fn prefers_dedicated_gpu_over_integrated_gpu_on_fallback() {
     let raw = include_str!("fixtures/lhm_gpu_priority.json");
-    let readings = parse_lhm_json(raw).expect("fixture de GPU dedicada e integrada deve ser aceita");
+    let readings =
+        parse_lhm_json(raw).expect("fixture de GPU dedicada e integrada deve ser aceita");
 
     assert_eq!(
         readings.gpu_temp_c,

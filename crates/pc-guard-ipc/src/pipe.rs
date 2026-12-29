@@ -134,7 +134,7 @@ fn validate_current_sid(sid: &str) -> Result<String, IpcError> {
 
 fn validate_user_account_sid(sid: &str) -> Result<(), IpcError> {
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
     use windows::Win32::Security::{LookupAccountSidW, PSID, SID_NAME_USE};
 
@@ -233,7 +233,7 @@ fn create_pipe_instance(name: &str, first: bool, sddl: &str) -> Result<NamedPipe
     use std::ffi::c_void;
 
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
@@ -273,7 +273,7 @@ fn current_user_sid_string() -> Result<String, IpcError> {
     use std::ffi::c_void;
 
     use windows::core::PWSTR;
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};

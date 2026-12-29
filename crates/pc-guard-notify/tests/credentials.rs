@@ -35,7 +35,10 @@ fn env_vars_take_precedence_over_secrets_file() {
     assert_eq!(resolved.chat_id(), "env-chat");
     let debug = format!("{resolved:?}");
     assert!(!debug.contains("env-token"), "Debug vazou token: {debug}");
-    assert!(!debug.contains("file-token"), "Debug vazou token do arquivo: {debug}");
+    assert!(
+        !debug.contains("file-token"),
+        "Debug vazou token do arquivo: {debug}"
+    );
 
     std::env::remove_var(token_env);
     std::env::remove_var(chat_env);

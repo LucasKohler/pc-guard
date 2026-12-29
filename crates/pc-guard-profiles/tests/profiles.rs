@@ -242,13 +242,8 @@ fn fixture(profiles: BTreeMap<String, ProfileConfig>) -> Fixture {
     ]);
     let process = Arc::new(MockProcess::new());
 
-    let manager = ProfileManager::new(
-        profiles,
-        power.clone(),
-        display.clone(),
-        process.clone(),
-    )
-    .with_state_store(state_store.clone());
+    let manager = ProfileManager::new(profiles, power.clone(), display.clone(), process.clone())
+        .with_state_store(state_store.clone());
 
     Fixture {
         _dir: dir,
@@ -407,8 +402,7 @@ fn unsupported_display_mode_is_rejected_without_side_effects() {
 fn display_failure_rolls_back_power_plan_and_displays() {
     let profile = full_profile();
     let fx = fixture(default_profiles(profile));
-    fx.display
-        .fail_on(mode(r"\\.\DISPLAY2", 1920, 1080, 120));
+    fx.display.fail_on(mode(r"\\.\DISPLAY2", 1920, 1080, 120));
 
     let err = fx
         .manager
@@ -510,6 +504,8 @@ fn revert_updates_memory_when_state_save_fails() {
     let result = fx.manager.revert_profile();
 
     let mut perms = std::fs::metadata(&state_path).unwrap().permissions();
+    // Restaura escrita no state para o TempDir conseguir limpar o diretório.
+    #[allow(clippy::permissions_set_readonly_false)]
     perms.set_readonly(false);
     std::fs::set_permissions(&state_path, perms).unwrap();
 
@@ -617,4 +613,3 @@ fn snapshot_marker_distinguishes_real_current_profile_from_no_active_profile() {
     fx.manager.revert_profile().unwrap();
     assert_eq!(fx.manager.active_profile().as_deref(), Some("trabalho"));
 }
-
